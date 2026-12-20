@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createHmac, randomBytes } from 'node:crypto';
-import { MemoryBlockstore, loopbackTarget, proveLoopbackNode } from '@ghostdrive/protocol';
+import { MemoryBlockstore, loopbackTarget, proveLoopbackNode, sealMessage } from '@ghostdrive/protocol';
 import { GhostNode } from '../host.js';
 import { registerMcpProvider } from '../extensions.js';
 import { agentToken, connectorSecret, createApiServer, nodeProof, originAllowed, selfBaseUrl } from '../api.js';
@@ -296,3 +296,25 @@ describe('selfBaseUrl', () => {
   });
 });
 
+describe('POST /v1/send at', () => {
+  async function send(atJson: string): Promise<Response> {
+    const envelope = await sealMessage(node.identity, node.mailbox, { ghostId: node.identity.ghostId, boxKey: node.mailbox.boxKey }, { text: 'hi', at: Date.now(), alias: 'api' });
+    return fetch(`${apiUrl}/v1/send`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body: `{"envelope":${JSON.stringify(envelope)}${atJson}}`,
+    });
+  }
+
+  it('rejects a non-finite at (1e999) with 400 instead of delivering now', async () => {
+    const res = await send(',"at":1e999');
+    expect(res.status).toBe(400);
+    const data = (await res.json()) as { error: string };
+    expect(data.error).toContain('finite');
+  });
+
+  it('accepts a finite at and a missing at', async () => {
+    expect((await send(`,"at":${Date.now() + 60_000}`)).status).toBe(200);
+    expect((await send('')).status).toBe(200);
+  });
+});
