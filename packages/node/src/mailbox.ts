@@ -154,6 +154,7 @@ export class Outbox {
 
   /** Queues an envelope; `at` in the future makes it a scheduled message. Delivery is attempted at once when due. */
   async enqueue(env: Envelope, at = Date.now(), opts: { byAgent?: boolean } = {}): Promise<OutboxView> {
+    if (!Number.isFinite(at)) throw new Error('at must be a finite number');
     if (!SAFE.test(env.id)) throw new Error('bad envelope id');
     await mkdir(this.dir, { recursive: true });
     const item: OutboxItem = { envelope: env, createdAt: Date.now(), at, attempts: 0, nextTry: at, ...(opts.byAgent ? { byAgent: true as const } : {}) };
