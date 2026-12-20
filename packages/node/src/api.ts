@@ -317,6 +317,7 @@ export function createApiServer(node: GhostNode, token: string, options: ApiOpti
           const body = await readJson(req, MAX_CHAT_BYTES);
           const env = body.envelope as Envelope | undefined;
           if (!env || !(await verifyEnvelope(env)) || env.from !== node.identity.ghostId) throw new HttpError(400, 'a valid envelope signed by this node\'s Ghost ID is required');
+          if (body.at !== undefined && (typeof body.at !== 'number' || !Number.isFinite(body.at))) throw new HttpError(400, '"at" must be a finite number');     
           const at = typeof body.at === 'number' ? body.at : Date.now();
           const item = await node.outbox.enqueue(env, at);
           const result = at <= Date.now() ? (await node.outbox.tick())[env.id] : undefined;
