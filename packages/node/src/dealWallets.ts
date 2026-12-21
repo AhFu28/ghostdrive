@@ -41,7 +41,7 @@ export interface DealWalletRecord {
   deal?: string;
   /** Not before this time (ms) does it pay its first deal: a random age after its funding, so a top-up and a deal are
    *  not in neighbouring blocks. Absent on wallets funded by older builds (ready). */
-  readyAt?: number;
+  readyAt?: number; /** marks from an older build still to check once this wallet is free (see forgetUnpaid) */ legacyMarks?: boolean;
 }
 
 /** Records written from this version on mark a file on a wallet only when its deal reaches the chain (`commit`). */
@@ -268,12 +268,12 @@ export class DealWalletPool {
   async forgetUnpaid(): Promise<number> {
     // once, on records an older build wrote: from version 2 a mark means a deal reached the chain, and a refunded,
     // reclaimed deal must keep its mark (else one wallet would pay two copies of a file)
-    if ((this.o.state.v ?? 1) >= DEAL_WALLET_STATE_VERSION) return 0;
+    const legacy = (this.o.state.v ?? 1) < DEAL_WALLET_STATE_VERSION; if (!legacy && !this.o.state.wallets.some((w) => w.legacyMarks)) return 0;
     let n = 0;
     for (const w of this.o.state.wallets) {
-      if (w.busy || w.sets.length === 0 || w.fundAt !== null) continue;
+      if (!legacy && !w.legacyMarks) continue; if (w.sets.length === 0) { delete w.legacyMarks; continue; } if (w.busy || w.fundAt !== null) { w.legacyMarks = true; continue; }
       const balance = await this.o.publicClient.readContract({ address: this.o.token, abi: ERC20, functionName: 'balanceOf', args: [w.address] });
-      if (balance === BigInt(w.funded)) { w.sets = []; n++; }
+      delete w.legacyMarks; if (balance === BigInt(w.funded)) { w.sets = []; n++; }
     }
     this.o.state.v = DEAL_WALLET_STATE_VERSION;
     await this.o.save(this.o.state);
