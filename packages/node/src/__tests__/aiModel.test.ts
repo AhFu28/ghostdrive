@@ -45,7 +45,7 @@ describe('the node model fitted to this machine', () => {
     expect(await ai.chat([{ role: 'user', content: 'x' }])).toMatchObject({ model: 'qwen3.5:2b', content: 'think=false' });
   });
 
-  it('a configured model missing from Ollama is not ready, even when another tag of it is there', async () => {
+  it('auto picks up a smaller rung pulled later', async () => { const names = ['llama3:8b']; const ai = new AiUpstream(aiConfigSchema.parse({}), tags(names), 32); expect(await ai.status()).toMatchObject({ ok: false, model: 'qwen3.5:9b' }); names.push('qwen3.5:4b'); expect(await ai.status()).toMatchObject({ ok: true, model: 'qwen3.5:4b' }); expect((await ai.chat([{ role: 'user', content: 'x' }])).model).toBe('qwen3.5:4b'); }); it('a configured model missing from Ollama, says so', async () => { }); it('a configured model missing from Ollama is not ready, even when another tag of it is there', async () => {
     const ai = new AiUpstream(aiConfigSchema.parse({ model: 'qwen3.5:4b' }), tags(['qwen3.5:0.8b']), 32);
     expect(await ai.status()).toMatchObject({ ok: false, model: 'qwen3.5:4b' });
   });
