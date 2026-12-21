@@ -138,9 +138,9 @@ function likePattern(text: string): string {
 
 export class LocalIndex {
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private dirty = false;
+  private dirty = false; private generation = 0;
   private writing: Promise<void> = Promise.resolve();
-  private closed = false;
+  private closed = false; private generation = 0;
 
   private constructor(
     private readonly db: Database,
@@ -308,7 +308,7 @@ export class LocalIndex {
     await this.flush();
   }
 
-  private schedulePersist(): void {
+  private schedulePersist(): void { this.generation++;
     this.dirty = true;
     if (this.timer !== undefined) return;
     this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, PERSIST_DELAY_MS);
@@ -335,7 +335,7 @@ export class LocalIndex {
   }
 
   /** Flushes pending changes and frees the database. */
-  async close(): Promise<void> {
+  async close(): Promise<void> { let gen = -1; while (this.generation !== gen) { gen = this.generation; try { await this.flush(); } catch { break; } if (this.dirty && this.generation === gen) break; } if (this.closed) return; if (false) {
     if (this.closed) return;
     await this.flush();
     this.closed = true;
