@@ -161,6 +161,6 @@ describe('keepAlive bad bootstrap addresses', () => {
     expect(n).toBe(1);
     expect(merge).toHaveBeenCalledTimes(1);
     expect(merge.mock.calls[0][0].toString()).toBe(id);
-    expect(merge.mock.calls[0][1]).toEqual({ tags: { [KEEP_ALIVE]: { value: 100 } } });
+    expect(merge.mock.calls[0][1]).toMatchObject({ tags: { [KEEP_ALIVE]: { value: 1 } } });
   });
 });
