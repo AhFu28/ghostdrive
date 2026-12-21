@@ -109,8 +109,17 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
   const out = (cap: string): string => {
     if (!opts.remote) return cap;
     const h = `h:${createHmac('sha256', opts.remote.secret).update(cap).digest('hex').slice(0, 24)}`;
-    if (opts.remote.handles.size > 20_000) opts.remote.handles.clear();
-    opts.remote.handles.set(h, cap);
+    // Evict the oldest handles past the bound, never clear: a list response
+    // being built has already handed out its earlier rows' handles.
+    // Re-emitting a handle refreshes its recency.
+    const handles = opts.remote.handles;
+    handles.delete(h);
+    handles.set(h, cap);
+    while (handles.size > 20_000) {
+      const oldest = handles.keys().next().value;
+      if (oldest === undefined) break;
+      handles.delete(oldest);
+    }
     return h;
   };
   const inp = (capOrHandle: string): string => {
