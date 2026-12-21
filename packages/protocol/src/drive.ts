@@ -65,7 +65,7 @@ export class DriveError extends Error {
  * At most `limit` calls in flight, results by index. `order` is the order the items are started in (default: as
  * given); readFile passes a random permutation so the sources of a file never see its blocks asked in sequence.
  */
-async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>, order?: readonly number[]): Promise<R[]> {
+function boundedLimit(value: number | undefined, fallback: number): number { if (value === Infinity) return Infinity; const n = Math.floor(value ?? NaN); return Number.isFinite(n) && n >= 1 ? n : fallback; }async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>, order?: readonly number[]): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
@@ -176,7 +176,7 @@ export async function* readFileStream(store: Blockstore, cap: ReadCap | string, 
   if (manifestBlock === undefined) throw new DriveError(`manifest block ${c.cid} not found`);
   const manifest = decodeManifest(await cipher.decryptManifest(manifestBlock));
   const { refs } = await resolveChunks(store, cipher, manifest);
-  const ahead = Math.max(1, options.readAhead ?? 32);
+  const ahead = boundedLimit(options.readAhead, 32);
   const fetchPiece = async (ref: ChunkRef): Promise<Uint8Array> => {
     const block = await store.get(ref.cid);
     if (block === undefined) throw new DriveError(`chunk block ${ref.cid} not found`);
@@ -318,7 +318,7 @@ export class Drive {
     let bytesStored = 0;
     let bytesDeduped = 0;
 
-    const refs = await mapLimitStream(pieces, options.concurrency ?? 8, async (piece): Promise<ChunkRef> => {
+    const refs = await mapLimitStream(pieces, boundedLimit(options.concurrency, 8), async (piece): Promise<ChunkRef> => {
       // Convergent: each chunk under its own content-derived key, so chunks shared by versions deduplicate.
       // Random: one random file key, no deduplication by design.
       const chunkKey = policy === 'convergent' ? await this.keys.chunkKey(await sha256(piece)) : null;
