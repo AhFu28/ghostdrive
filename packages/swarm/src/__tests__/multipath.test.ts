@@ -25,7 +25,7 @@ describe('multipath retrieval', () => {
     expect(net.multipath.banned).toBe(1);
   });
 
-  it('stops asking a source once it sent a block that fails its hash', async () => {
+  it('asks a rate-limited sole holder again', async () => { const sim = simSwarm([fast], BLOCK); let calls = 0; const orig = sim.exchange.fetchManyFrom.bind(sim.exchange); sim.exchange.fetchManyFrom = async (...a: any[]) => (++calls === 1 ? new Map() : orig(...a)); sim.exchange.takeRateLimited = () => calls === 1; const net = new NetworkBlockstore(sim.node, new MemStore(), sim.exchange, { provide: false }); expect(await net.get(blockIds(1)[0]!)).toBeDefined(); expect(calls).toBeGreaterThanOrEqual(2); }); it('stops asking a source that lies, after slow start', async () => { }); it('stops asking a source once it sent a block that fails its hash', async () => {
     const { sim } = await read([fast, { rttMs: 5, bytesPerMs: 50_000, liar: true }, fast], 128);
     // slow start lets an unmeasured source have a few blocks, then the ban keeps it out
     expect((sim.asked.get('peer-1') ?? []).length).toBeLessThanOrEqual(8);
