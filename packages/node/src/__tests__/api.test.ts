@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { Readable } from 'node:stream';
 import { createHmac, randomBytes } from 'node:crypto';
 import { MemoryBlockstore, loopbackTarget, proveLoopbackNode } from '@ghostdrive/protocol';
 import { GhostNode } from '../host.js';
 import { registerMcpProvider } from '../extensions.js';
-import { agentToken, connectorSecret, createApiServer, nodeProof, originAllowed, selfBaseUrl } from '../api.js';
+import { agentToken, connectorSecret, createApiServer, nodeProof, originAllowed, readOptionalJson, selfBaseUrl } from '../api.js';
 import { AiUpstream, aiConfigSchema } from '../ai.js';
 
 let node: GhostNode;
@@ -296,3 +297,22 @@ describe('selfBaseUrl', () => {
   });
 });
 
+describe('readOptionalJson (POST /v1/audit body)', () => {
+  const req = (chunks: string[]): IncomingMessage =>
+    Readable.from(chunks.map((c) => Buffer.from(c))) as unknown as IncomingMessage;
+
+  it('reads a chunked body split across chunks, so full/repair are honoured', async () => {
+    await expect(readOptionalJson(req(['{"full":tr', 'ue,"repair":true}']))).resolves.toEqual({
+      full: true,
+      repair: true,
+    });
+  });
+
+  it('reads an empty body as {}', async () => {
+    await expect(readOptionalJson(req([]))).resolves.toEqual({});
+  });
+
+  it('rejects malformed JSON instead of ignoring it', async () => {
+    await expect(readOptionalJson(req(['{"full":']))).rejects.toThrow('invalid JSON');
+  });
+});
