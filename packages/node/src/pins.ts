@@ -106,7 +106,7 @@ export function repairAllowsSameSubnet(rpcUrl: string, env: NodeJS.ProcessEnv = 
 export async function createPin(
   repoPath: string, store: PinBlockstore, r: PinQuoteRequest & { readonly name: string; readonly uniqueReplicas?: boolean },
   reader?: TokenReader,
-): Promise<{ id: string; quote: PinQuoteWithToken; already: boolean; repriced?: boolean }> {
+): Promise<{ id: string; quote: PinQuoteWithToken; already: boolean; repriced?: boolean; resumed?: boolean }> {
   const cfg = await ownerOrThrow(repoPath);
   const quote = await quoteForCap(repoPath, store, r, reader);
   const blocks = await fileBlocks(store, r.cap);
@@ -131,12 +131,12 @@ export async function createPin(
       // A reprice fixes units, not the schedule: a pin made with 1 h × 32 keeps its epoch and challenges, its price per
       // epoch scaled to that epoch's length so the same months cost the same.
       const kept = keptSchedule(existing.terms, terms);
-      const priced = existing.terms.decimals ?? 18;
-      if (existing.deals.some((d) => d.dealId !== null) || (priced === quote.decimals && existing.terms.pricePerGiBEpoch === kept.pricePerGiBEpoch)) {
+      const priced = existing.terms.decimals ?? 18; const resumed = !!existing.paused; delete existing.paused;
+      if (!resumed && (existing.deals.some((d) => d.dealId !== null) || (priced === quote.decimals && existing.terms.pricePerGiBEpoch === kept.pricePerGiBEpoch))) {
         return null;
       }
       Object.assign(existing, { terms: kept });
-      return { cfg: now, out: 'repriced' as const };
+      return { cfg: now, out: resumed ? ('resumed' as const) : ('repriced' as const) };
     }
     const allow = tierProviders(r.tier, now.hotProviders ?? []);
     const set: StoredSet = {
@@ -150,7 +150,7 @@ export async function createPin(
     now.sets.push(set);
     return { cfg: now, out: 'added' as const };
   });
-  if (done === 'repriced') return { id, quote, already: true, repriced: true };
+  if (done === 'resumed') return { id, quote, already: true, resumed: true }; if (done === 'repriced') return { id, quote, already: true, repriced: true };
   return { id, quote, already: done !== 'added' };
 }
 
