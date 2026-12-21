@@ -297,7 +297,7 @@ export class StorageLedger {
     const { usedBytes, quotaBytes, hotBytes } = this.usage(id);
     const movedBytes = moved.reduce((n, b) => n + o.blocks.get(b.cid)!, 0);
     const hotAfter = tier === 'hot' ? hotBytes + addedBytes + movedBytes : hotBytes - movedBytes;
-    if (!this.fits(id, hotAfter, usedBytes + addedBytes)) return { ok: false, reason: 'quota', usedBytes, quotaBytes, needBytes: addedBytes };
+    if (!this.fits(id, hotAfter, usedBytes + addedBytes)) return { ok: false, reason: 'quota', usedBytes, quotaBytes, needBytes: addedBytes + (tier === 'hot' ? movedBytes : 0) };
     const changed = [...added, ...moved.map((b) => ({ cid: b.cid, size: o.blocks.get(b.cid)! }))];
     if (changed.length) this.apply({ t: 'put', owner: id, tier, blocks: changed.map((b) => ({ cid: b.cid, size: b.size })) });
     return { ok: true, added, addedBytes };
