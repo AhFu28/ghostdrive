@@ -70,3 +70,13 @@ describe('operator cohorts', () => {
     }
   });
 });
+
+describe('cohortNote while shards are unplaced', () => {
+  it('reports still placing instead of promising a rebuild', () => {
+    const layout = { k: 10, m: 4 };
+    const risk = assessCohorts([{ index: 0, cohort: 'a' }], layout);
+    expect(risk.placed).toBe(1);
+    expect(risk.compliant).toBe(true); // no cohort over the cap — unchanged
+    expect(cohortNote(risk, layout)).toBe('Still placing: 1 of 14 shards placed.');
+  });
+});
