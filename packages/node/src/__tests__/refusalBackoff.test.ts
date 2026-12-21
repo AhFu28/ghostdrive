@@ -263,6 +263,44 @@ describe('hostile or broken providers, read-only gas refresh, accept recheck', (
     expect(keeperRunning()).toBe(false);
   });
 
+  it('retries a slash that failed transiently on the next keeper pass', async () => {
+    const saved: { pendingSlashes?: unknown[] }[] = [];
+    let slashAttempts = 0;
+    const provider = '0x00000000000000000000000000000000000000aa';
+    const owner = '0x00000000000000000000000000000000000000bb';
+    const deal = [owner, provider, owner, '0x11', 0n, 0n, 0n, 0n, 0n, 2];
+    const keeper = new ShardKeeper({
+      sets: [],
+      intervalMs: 3_600_000,
+      escrow: owner,
+      registry: owner,
+      publicClient: {
+        readContract: async ({ functionName }: { functionName: string }) =>
+          functionName === 'deals' ? deal : functionName === 'slashedDeal' ? false : 0n,
+        getBlockNumber: async () => 1n,
+        waitForTransactionReceipt: async () => ({ status: 'success' }),
+      },
+      walletClient: {
+        account: { address: owner },
+        writeContract: async ({ functionName }: { functionName: string }) => {
+          if (functionName === 'slash') {
+            slashAttempts += 1;
+            if (slashAttempts === 1) throw new Error('rpc timeout');
+          }
+          return '0x01';
+        },
+      },
+      memory: { pendingCancels: [{ dealId: '7', index: 0 }] },
+      saveMemory: async (m: { pendingSlashes?: unknown[] }) => { saved.push(m); },
+    } as never) as unknown as { tick(): Promise<void> };
+    await keeper.tick();
+    expect(slashAttempts).toBe(1);
+    expect(saved.at(-1)?.pendingSlashes).toHaveLength(1);
+    await keeper.tick();
+    expect(slashAttempts).toBe(2);
+    expect(saved.at(-1)?.pendingSlashes).toBeUndefined();
+  });
+
   it('the refusal memory and the wallet cap are saved and survive a restart', async () => {
     const saved: unknown[] = [];
     type K = { noteRefusal(a: string, retry?: number): number; memory(): { refusedUntil: Record<string, number>; walletsSpent: Record<string, number[]> } };
