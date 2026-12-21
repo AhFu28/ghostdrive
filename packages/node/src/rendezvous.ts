@@ -176,7 +176,16 @@ export class RendezvousServer {
 
   /** Puts a refused refresh's old entry back (it was taken out to measure the room). Always false. */
   private restore(key: string, peer: string, previous: Stored | undefined): false {
-    if (previous && this.used + previous.size <= this.budget && (this.keys.has(key) || this.keys.size < this.maxKeys)) this.put(key, previous);
+    if (previous && this.used + previous.size <= this.budget && (this.keys.has(key) || this.keys.size < this.maxKeys)) {
+      this.put(key, previous);
+      // put appends to the eviction order, but a refused refresh refreshed
+      // nothing: reinsert by the entry's old `at`, or it looks newest and
+      // shields itself (and blocks eviction) behind fresher entries.
+      const order = [...this.lru.entries()].sort((a, b) =>
+        (this.keys.get(a[1].key)?.get(a[1].peer)?.at ?? 0) - (this.keys.get(b[1].key)?.get(b[1].peer)?.at ?? 0));
+      this.lru.clear();
+      for (const [s, v] of order) this.lru.set(s, v);
+    };
     const entries = this.keys.get(key);
     if (entries && entries.size === 0) this.keys.delete(key);
     return false;
