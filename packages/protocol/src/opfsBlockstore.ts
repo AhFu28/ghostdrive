@@ -178,5 +178,6 @@ export class DeferredBlockstore implements Blockstore {
   async get(cid: string): Promise<Uint8Array | undefined> { return (await this.ready).get(cid); }
   async has(cid: string): Promise<boolean> { return (await this.ready).has(cid); }
   async delete(cid: string): Promise<void> { return (await this.ready).delete(cid); }
+  async quarantine(cid: string): Promise<void> { const backend = await this.ready; if (backend.quarantine) await backend.quarantine(cid); else await backend.delete(cid); }
   async *keys(): AsyncIterable<string> { yield* (await this.ready).keys(); }
 }
