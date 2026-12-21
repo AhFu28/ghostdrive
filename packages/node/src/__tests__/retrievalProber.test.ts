@@ -147,6 +147,14 @@ describe('retrieval prober', () => {
 });
 
 describe('shard keeper retire', () => {
+  it('refuses to retire a shard whose provider changed since the probe', async () => {
+    const { ShardKeeper } = await import('../replacement.js');
+    const keeper = new ShardKeeper({} as never);
+    const set = { layout: {}, terms: {}, deals: [{ index: 0, dealId: 7n, provider: { address: '0x00000000000000000000000000000000000000Aa' } }] };
+    expect(keeper.retire(set as never, 0, '0x00000000000000000000000000000000000000bb')).toBe(false);
+    expect(set.deals[0]!.dealId).toBe(7n);
+    expect(keeper.retire(set as never, 0, '0X00000000000000000000000000000000000000AA')).toBe(true);
+  });
   it('queues only placed shards of pins that are still kept', async () => {
     const { ShardKeeper } = await import('../replacement.js');
     const keeper = new ShardKeeper({} as never);
