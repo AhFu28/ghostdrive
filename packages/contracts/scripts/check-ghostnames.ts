@@ -19,5 +19,5 @@ console.log(`${networkName}: GhostNames at ${address}`);
 console.log(`"${name}": valid ${valid}, available ${free}`);
 if (!free) {
   const r = await names.read.resolve([name]);
-  console.log(`  ghostId ${r.ghostId}\n  owner   ${r.owner}\n  record  ${r.recordHash}\n  updated ${new Date(Number(r.updated) * 1000).toISOString()}`);
+  if (r.owner === '0x0000000000000000000000000000000000000000') { const lookalike = await names.read.lookalikeOf([name]); console.log(lookalike ? `  not registered; looks like "${lookalike}"` : '  not registered'); } else console.log(`  ghostId ${r.ghostId}\n  owner   ${r.owner}\n  record  ${r.recordHash}\n  updated ${new Date(Number(r.updated) * 1000).toISOString()}`);
 }
