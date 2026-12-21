@@ -40,6 +40,20 @@ describe('OpfsBlockstore', () => {
   });
 });
 
+describe('tiered quarantine', () => {
+  it('keeps the good fallback copy when the OPFS copy is corrupt', async () => {
+    const opfs = await OpfsBlockstore.open(new MemDir());
+    const fallback = new MemoryBlockstore();
+    const { b, cid } = await block(8);
+    await fallback.put(cid, b);
+    await opfs.put(cid, new Uint8Array(300).fill(9)); // corrupt first-tier copy
+    const store = new VerifyingBlockstore(new TieredBlockstore([new DeferredBlockstore(Promise.resolve(opfs)), fallback]));
+    await expect(store.get(cid)).rejects.toThrow(/do not match/);
+    expect(await fallback.get(cid)).toEqual(b);
+    expect(await store.get(cid)).toEqual(b);
+  });
+});
+
 describe('migrateBlocks', () => {
   it('copies verified blocks, skips corrupt ones and deletes nothing from the source', async () => {
     const from = new MemoryBlockstore();
