@@ -1238,9 +1238,9 @@ async function maybeStartKeeper(repo: Repo, node: GhostNode): Promise<import('./
   for (const x of cfg.sets) { node.reader.addLayout(x.layout); readCopies(x); }
   const sets = cfg.sets;
   let keeper: import('./replacement.js').ShardKeeper | null = null;
-  const prober = await startProber(repo, node, () => sets, (setId, index) => {
+  const prober = await startProber(repo, node, () => sets, (setId, index, provider) => {
     const set = sets.find((x) => x.id === setId);
-    if (set && keeper?.retire(set, index)) print(`keeper: moving shard ${index} of ${set.name} (reads keep failing)`);
+    if (set && keeper?.retire(set, index, provider)) print(`keeper: moving shard ${index} of ${set.name} (reads keep failing)`);
   });
   const key = process.env.GHOSTDRIVE_OWNER_KEY;
   if (!key) { if (cfg.sets.length) print('keeper: files stored but GHOSTDRIVE_OWNER_KEY is not set; not keeping deals'); return prober; }
