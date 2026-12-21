@@ -162,8 +162,7 @@ export interface DealRequest {
   /** Unique replicas: the nonce of the whitened copy this deal stores (published by a RepairVault repair). */
   readonly replicaNonce?: string;
 }
-
-/**
+ /**
  * Who pays for a deal: the owner's wallet (the default), or a RepairVault budget a delegate spends while the owner is
  * away (repair.ts). `open` returns the new deal's id; `cancel` withdraws a deal its provider did not accept.
  */
@@ -272,6 +271,8 @@ export interface KeeperMemory {
   readonly pendingCancels?: readonly PendingCancel[];
   /** Deals a provider accepted after all while their shard already had a live deal: kept (settled) to their end. */
   readonly extraDeals?: readonly PendingCancel[];
+  /** Slashes that failed transiently: retried once per pass from the wallet that owed them. */
+  readonly pendingSlashes?: readonly PendingSlash[];
 }
 
 /** A refused deal still Open on chain because its cancel failed (an RPC error, a timeout). */
@@ -286,6 +287,17 @@ export interface PendingCancel {
   /** The whitened copy offered with it (unique replicas): adopted with the deal. */
   readonly replicaNonce?: string;
 }
+/** A slash that failed transiently (an RPC error, a timeout), retried on later passes. */
+export interface PendingSlash {
+  readonly provider: string;
+  readonly dealId: string;
+  readonly index: number;
+  /** The wallet that owed the slash; absent: the main wallet (or the RepairVault payer, `vault`). */
+  readonly wallet?: number;
+  readonly vault?: boolean;
+}
+/** The most failed slashes remembered for retry; older ones are dropped past this. */
+export const MAX_PENDING_SLASHES = 60;
 
 /** The most deal wallets one provider may tie to one file in WALLET_CAP_MS by any refusal after createDeal. */
 export const MAX_WALLETS_TIED = 3;
@@ -344,6 +356,8 @@ export class ShardKeeper {
     }
     for (const c of m.pendingCancels ?? []) if (c && typeof c.dealId === 'string' && /^\d+$/.test(c.dealId)) this.pendingCancels.push(c);
     for (const c of m.extraDeals ?? []) if (c && typeof c.dealId === 'string' && /^\d+$/.test(c.dealId)) this.extraDeals.push(c);
+    for (const s of m.pendingSlashes ?? []) if (s && typeof s.provider === 'string' && typeof s.dealId === 'string' && /^\d+$/.test(s.dealId) && Number.isInteger(s.index)) this.pendingSlashes.push(s);
+    if (this.pendingSlashes.length > MAX_PENDING_SLASHES) this.pendingSlashes.splice(0, this.pendingSlashes.length - MAX_PENDING_SLASHES);
   }
 
   /** The memory as it is saved: only refusals still waiting. */
@@ -356,7 +370,7 @@ export class ShardKeeper {
     for (const [k, ts] of this.walletsTied) { const live = ts.filter((t) => now - t < WALLET_CAP_MS); if (live.length) walletsTied[k] = live; }
     return {
       refusedUntil, walletsSpent, ...(Object.keys(walletsTied).length ? { walletsTied } : {}), ...(this.pendingCancels.length ? { pendingCancels: [...this.pendingCancels] } : {}),
-      ...(this.extraDeals.length ? { extraDeals: [...this.extraDeals] } : {}),
+      ...(this.extraDeals.length ? { extraDeals: [...this.extraDeals] } : {}), ...(this.pendingSlashes.length ? { pendingSlashes: [...this.pendingSlashes] } : {}),
     };
   }
 
@@ -420,6 +434,7 @@ export class ShardKeeper {
   private readonly declared = new Map<string, string>();
   private readonly pendingCancels: PendingCancel[] = [];
   private readonly extraDeals: PendingCancel[] = [];
+  private readonly pendingSlashes: PendingSlash[] = [];
   /** Set → the last cohort note reported, so a risk is told once per change, not every pass. */
   private readonly riskTold = new Map<ShardSet, string>();
   /** Set → when one of its shards was last moved for the cohort rule. */
@@ -594,7 +609,7 @@ export class ShardKeeper {
             const previous = shard.dealId;
             if (previous !== null && previousFailed) {
               // as keep() does for a failed deal: its provider is slashed and its wallet freed
-              if (shard.provider) await this.slash(shard.provider.address, previous, shard.index, this.walletOf(shard));
+              if (shard.provider) await this.slash(shard.provider.address, previous, shard.index, this.walletOf(shard), { wallet: shard.wallet, vault: shard.vault });
               if (shard.wallet !== undefined) await this.opts.dealWallets?.release(shard.wallet, previous);
             }
             if (previous !== null && retire) {
@@ -623,7 +638,7 @@ export class ShardKeeper {
           // Open → Active → Failed between two passes: its provider is slashed before the entry goes
           if (status === STATUS.Failed) {
             const w = c.wallet !== undefined && this.opts.dealWallets ? this.opts.dealWallets.client(c.wallet) : this.opts.walletClient;
-            await this.slash(d[1], dealId, c.index, w);
+            await this.slash(d[1], dealId, c.index, w, { wallet: c.wallet, vault: c.vault });
           }
           if (c.wallet !== undefined) await this.opts.dealWallets?.release(c.wallet, dealId);
           done();
@@ -642,7 +657,8 @@ export class ShardKeeper {
    */
   async stopReport(rpcUrl: string, repairVault?: Address): Promise<string[]> {
     const { escrow, publicClient, walletClient } = this.opts;
-    try { await this.settlePendingCancels(); } catch { /* listed below */ }
+    try { await this.retryPendingSlashes(); } catch (err) { this.emit({ kind: 'error', detail: `pending slashes: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` }); }
+      try { await this.settlePendingCancels(); } catch { /* listed below */ }
     try { await this.withdrawOwed(); } catch { /* listed below */ }
     const lines: string[] = [];
     for (const c of this.pendingCancels) {
@@ -695,7 +711,7 @@ export class ShardKeeper {
         continue;
       }
       if (status === STATUS.Active || status === STATUS.Open) continue;
-      if (status === STATUS.Failed) await this.slash(provider, dealId, e.index, w);
+      if (status === STATUS.Failed) await this.slash(provider, dealId, e.index, w, { wallet: e.wallet, vault: e.vault });
       if (e.wallet !== undefined) await this.opts.dealWallets?.release(e.wallet, dealId);
       this.extraDeals.splice(this.extraDeals.indexOf(e), 1);
       this.saveMemory();
@@ -743,6 +759,7 @@ export class ShardKeeper {
     if (this.running) return;
     this.running = true;
     try {
+      try { await this.retryPendingSlashes(); } catch (err) { this.emit({ kind: 'error', detail: `pending slashes: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` }); }
       try { await this.settlePendingCancels(); } catch (err) {
         this.emit({ kind: 'error', detail: `pending cancels: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` });
       }
@@ -832,7 +849,7 @@ export class ShardKeeper {
     if (!this.failedSince.has(shard)) {
       this.failedSince.set(shard, Date.now());
       this.emit({ kind: 'failed', index: shard.index, dealId, detail: `provider ${shard.provider?.address ?? '?'} lost the deal` });
-      if (shard.provider) await this.slash(shard.provider.address, dealId, shard.index, walletClient);
+      if (shard.provider) await this.slash(shard.provider.address, dealId, shard.index, walletClient, { wallet: shard.wallet, vault: shard.vault });
       if (shard.wallet !== undefined) await this.opts.dealWallets?.release(shard.wallet, dealId);
     }
     if (set.paused) return;
@@ -905,7 +922,24 @@ export class ShardKeeper {
   }
 
   /** Best effort: a registry without slashing, or a deal already slashed, is not an error for the keeper. */
-  private async slash(provider: Address, dealId: bigint, index: number, walletClient = this.opts.walletClient): Promise<void> {
+  private notePendingSlash(s: PendingSlash): void {
+    if (!this.pendingSlashes.some((x) => x.provider.toLowerCase() === s.provider.toLowerCase() && x.dealId === s.dealId)) {
+      this.pendingSlashes.push(s);
+      if (this.pendingSlashes.length > MAX_PENDING_SLASHES) this.pendingSlashes.splice(0, this.pendingSlashes.length - MAX_PENDING_SLASHES);
+    }
+    this.saveMemory();
+  }
+  /** Retries each remembered failed slash once, from the wallet that owed it; a failure re-queues it. */
+  private async retryPendingSlashes(): Promise<void> {
+    for (const s of [...this.pendingSlashes]) {
+      const i = this.pendingSlashes.indexOf(s);
+      if (i >= 0) this.pendingSlashes.splice(i, 1);
+      const w = s.wallet !== undefined && this.opts.dealWallets ? this.opts.dealWallets.client(s.wallet) : this.opts.walletClient;
+      await this.slash(s.provider as Address, BigInt(s.dealId), s.index, w, { wallet: s.wallet, vault: s.vault });
+      this.saveMemory();
+    }
+  }
+  private async slash(provider: Address, dealId: bigint, index: number, walletClient = this.opts.walletClient, origin: { wallet?: number; vault?: boolean } = {}): Promise<void> {
     const { publicClient, registry } = this.opts;
     try {
       if (await publicClient.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'slashedDeal', args: [dealId] })) return;
@@ -914,6 +948,7 @@ export class ShardKeeper {
       this.emit({ kind: 'slashed', index, dealId, detail: `bond of ${provider}` });
     } catch (err) {
       this.emit({ kind: 'error', index, dealId, detail: `slash: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` });
+      this.notePendingSlash({ provider, dealId: String(dealId), index, ...(origin.wallet !== undefined ? { wallet: origin.wallet } : {}), ...(origin.vault ? { vault: true } : {}) });
     }
   }
 
