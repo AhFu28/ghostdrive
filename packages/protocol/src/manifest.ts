@@ -27,7 +27,7 @@ export const chunkRefSchema = z.object({
  * Max chunk references stored in one block (manifest or list). ~75 bytes each in canonical JSON, so
  * 2000 refs ≈ 150 KiB, safely under the 256 KiB leaf. Two levels cover ≈ 2000 × 2000 × 128 KiB ≈ 500 GB.
  */
-export const MAX_REFS_PER_BLOCK = 2000;
+export const MAX_REFS_PER_BLOCK = 2000; export function splitChunkRefs(refs: ChunkRef[], budget: number = IPFS_LEAF_MAX): ChunkRef[][] { const groups: ChunkRef[][] = []; let cur: ChunkRef[] = []; let bytes = 30; for (const ref of refs) { const cost = JSON.stringify(ref).length + (cur.length > 0 ? 1 : 0); if (cur.length > 0 && (cur.length >= MAX_REFS_PER_BLOCK || bytes + cost > budget)) { groups.push(cur); cur = []; bytes = 30; } cur.push(ref); bytes += JSON.stringify(ref).length + (cur.length > 1 ? 1 : 0); } if (cur.length > 0) groups.push(cur); return groups.length > 0 ? groups : [[]]; }
 
 export const listRefSchema = z.object({
   cid: cidSchema,
