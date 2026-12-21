@@ -168,7 +168,7 @@ export function memoryForEscrow(cfg: Pick<OwnerConfig, 'escrow' | 'token' | 'kee
  * every shard is unplaced (its whitened replica too, which was made for that deal) and paid in the new token; the
  * keeper then places them under the new escrow. The same escrow keeps everything.
  */
-export function setsForEscrow(cfg: Pick<OwnerConfig, 'escrow' | 'sets'>, escrow: Address, token: Address): { sets: StoredSet[]; moved: number } {
+/** The RepairVault belongs to one escrow: an explicit --repair-vault flag wins, the same escrow keeps its vault, and a moved escrow drops the previous escrow's vault instead of pointing repairs at it. */ export function repairVaultForEscrow(cfg: Pick<OwnerConfig, 'escrow' | 'repairVault'>, escrow: Address, flag?: Address): Address | undefined { if (flag) return flag; return cfg.escrow.toLowerCase() === escrow.toLowerCase() ? cfg.repairVault : undefined; } export function setsForEscrow(cfg: Pick<OwnerConfig, 'escrow' | 'sets'>, escrow: Address, token: Address): { sets: StoredSet[]; moved: number } {
   if (cfg.escrow.toLowerCase() === escrow.toLowerCase()) return { sets: cfg.sets, moved: 0 };
   let moved = 0;
   const sets = cfg.sets.map((s) => {
