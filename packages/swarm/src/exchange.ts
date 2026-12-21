@@ -148,35 +148,35 @@ export class BlockExchange {
   }
 
   /** One block as a response frame, or a status frame when it is missing or the peer is over its limit. */
-  private async answer(cid: string, peer: string): Promise<Uint8Array> {
+  private async answer(cid: string, peer: string): Promise<{ frame: Uint8Array; served: (() => void) | null }> {
     if (!this.limiter.allow(peer) || this.inflight >= this.maxConcurrentServes) {
       this.stats.limited += 1;
-      return Uint8Array.of(BlockStatus.RateLimited);
+      return { frame: Uint8Array.of(BlockStatus.RateLimited), served: null };
     }
-    if (!isCID(cid)) return Uint8Array.of(BlockStatus.NotFound);
+    if (!isCID(cid)) return { frame: Uint8Array.of(BlockStatus.NotFound), served: null };
     let refused = false;
     try { refused = this.refuse?.(peer) ?? false; } catch { refused = true; }
     if (refused) {
       this.stats.refused = (this.stats.refused ?? 0) + 1;
-      return Uint8Array.of(BlockStatus.NotFound);
+      return { frame: Uint8Array.of(BlockStatus.NotFound), served: null };
     }
     this.inflight += 1;
     const block = await this.local.get(cid).catch(() => undefined).finally(() => { this.inflight -= 1; });
-    if (block === undefined) return Uint8Array.of(BlockStatus.NotFound);
+    if (block === undefined) return { frame: Uint8Array.of(BlockStatus.NotFound), served: null };
     const frame = new Uint8Array(block.length + 1);
     frame[0] = BlockStatus.Found;
     frame.set(block, 1);
-    this.stats.served += 1;
+    const recordServed = () => { this.stats.served += 1;
     this.stats.servedBytes += block.length;
-    try { this.onServed?.(peer, cid, block.length); } catch { /* a listener never breaks serving */ }
-    return frame;
+    try { this.onServed?.(peer, cid, block.length); } catch { /* a listener never breaks serving */ } };
+    return { frame, served: recordServed };
   }
 
   private async serveOne(stream: Stream, peer: string): Promise<void> {
     const lp = lpStream(stream, { maxDataLength: MAX_FRAME });
     try {
       const req = await lp.read({ signal: AbortSignal.timeout(10_000) });
-      await lp.write(await this.answer(new TextDecoder().decode(req.subarray()), peer));
+      const ans = await this.answer(new TextDecoder().decode(req.subarray()), peer); await lp.write(ans.frame); ans.served?.();
       await stream.close();
     } catch (err) {
       stream.abort(err instanceof Error ? err : new Error(String(err)));
@@ -189,14 +189,14 @@ export class BlockExchange {
       const req = await lp.read({ signal: AbortSignal.timeout(10_000) });
       const cids = new TextDecoder().decode(req.subarray()).split('\n').filter(Boolean).slice(0, MAX_WANT);
       // Read a few blocks ahead of the one being written, so the disk and the link work at the same time.
-      const ahead: Promise<Uint8Array>[] = [];
+      const ahead: Promise<{ frame: Uint8Array; served: (() => void) | null }>[] = [];
       let next = 0;
       const fill = (): void => { while (ahead.length < SERVE_AHEAD && next < cids.length) ahead.push(this.answer(cids[next++] as string, peer)); };
       fill();
       while (ahead.length > 0) {
-        const frame = await (ahead.shift() as Promise<Uint8Array>);
+        const ans = await ahead.shift()!;
         fill();
-        await lp.write(frame, { signal: AbortSignal.timeout(30_000) });
+        await lp.write(ans.frame, { signal: AbortSignal.timeout(30_000) }); ans.served?.();
       }
       await stream.close();
     } catch (err) {
