@@ -16,6 +16,7 @@
  *   ghostdrive ls | stat <cap> | verify <cap> | import <cap> | peers | connect <multiaddr> | status | audit
  */
 
+import { watchParentGone } from './parentWatch.js'; // first: captures the parent pid before startup
 import { Command } from 'commander';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -442,8 +443,7 @@ program.command('daemon').description('run the node')
     process.on('SIGTERM', () => void shutdown());
     if (opts.exitWithParent) {
       // When the parent dies the node is re-parented (to launchd or init); stop instead of running on as an orphan.
-      const parent = process.ppid;
-      setInterval(() => { if (process.ppid !== parent) void shutdown(); }, 2000).unref();
+      watchParentGone(() => void shutdown());
     }
   });
 
