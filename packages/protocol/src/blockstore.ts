@@ -87,6 +87,17 @@ export class TieredBlockstore implements Blockstore {
     return false;
   }
 
+  async quarantine(cid: string): Promise<void> {
+    // Only the copy get() would serve first is corrupt; a later tier may hold
+    // a good fallback, which delete() across every tier would destroy.
+    for (const tier of this.tiers) {
+      if ((await tier.get(cid)) !== undefined) {
+        if (tier.quarantine) await tier.quarantine(cid);
+        else await tier.delete(cid);
+        return;
+      }
+    }
+  }
   async delete(cid: string): Promise<void> {
     await Promise.all(this.tiers.map((t) => t.delete(cid).catch(() => undefined)));
   }
