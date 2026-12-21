@@ -210,7 +210,7 @@ export async function verifyRepairTicket(x: unknown, opts: { now?: number; deleg
   if (!b || b.v !== 1 || !Array.isArray(b.shards) || b.shards.length === 0 || !Array.isArray(b.delegates)) return null;
   if (b.delegates.length === 0 || b.delegates.length > MAX_REPAIR_DELEGATES) return null;
   if (typeof b.expiresAt !== 'number' || b.expiresAt * 1000 <= (opts.now ?? Date.now())) return null;
-  if (opts.delegate && !b.delegates.includes(opts.delegate.toLowerCase())) return null;
+  if (opts.delegate && (typeof opts.delegate !== 'string' || !b.delegates.some((d) => typeof d === 'string' && strip(d) === strip(opts.delegate)))) return null;
   if (!wellFormed(b)) return null;
   // The Ghost ID that signed cannot be tied to the owner's wallet offline (Ed25519 vs secp256k1). What binds a ticket
   // to its owner is the budget: its id derives from the owner's wallet and the pin, and the vault checks every repair
@@ -227,7 +227,7 @@ export async function verifyRepairTicket(x: unknown, opts: { now?: number; deleg
  * spreads over delegates. -1 when it is not a delegate.
  */
 export function repairRank(delegates: readonly string[], delegate: string, index: number): number {
-  const at = delegates.indexOf(delegate.toLowerCase());
+  const at = typeof delegate === 'string' ? delegates.findIndex((d) => typeof d === 'string' && strip(d) === strip(delegate)) : -1;
   if (at < 0) return -1;
   const n = delegates.length;
   return (at - (index % n) + n) % n;
