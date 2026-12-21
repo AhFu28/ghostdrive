@@ -160,7 +160,7 @@ describe('deal wallets', () => {
     expect(state.wallets[0]!.fundAt).toBe(1_000_000 + 1000);
   });
 
-  it('free wallets an older build marked for a file they never paid', async () => {
+  it('a wallet busy at the legacy-mark migration is checked once it is free, not skipped for ever', async () => { const chain = fakeChain(6); const state: DealWalletState = { next: 0, wallets: [] }; const { p } = pool(chain, state, { poolSize: 1 }); await p.tick(); const w = state.wallets[0]!; w.sets = ['file-1']; w.busy = true; w.fundAt = null; delete state.v; expect(await p.forgetUnpaid()).toBe(0); expect(w.sets).toEqual(['file-1']); expect(state.v).toBe(2); expect(w.legacyMarks).toBe(true); w.busy = false; expect(await p.forgetUnpaid()).toBe(1); expect(w.sets).toEqual([]); expect(w.legacyMarks).toBeUndefined(); expect(await p.forgetUnpaid()).toBe(0); }); it('free wallets an older build marked for a file they never paid', async () => {
     const chain = fakeChain(6);
     const state: DealWalletState = { next: 0, wallets: [] };
     const { p, advance } = pool(chain, state, { poolSize: 2 });
