@@ -230,8 +230,8 @@ export async function verifyFile(store: Blockstore, cap: ReadCap | string): Prom
   let manifest: FileManifest;
   try {
     manifest = await readManifest(store, c);
-  } catch {
-    return { ok: false, manifestPresent: false, missing: [c.cid], corrupt: [] };
+  } catch  (err){
+    return err instanceof DriveError && err.message === `manifest block ${c.cid} not found` ? { ok: false, manifestPresent: false, missing: [c.cid], corrupt: [] } : { ok: false, manifestPresent: true, missing: [], corrupt: [c.cid] };
   }
   const missing: string[] = [];
   const corrupt: string[] = [];
