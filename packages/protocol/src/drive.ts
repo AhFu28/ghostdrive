@@ -221,7 +221,7 @@ export async function blocksOf(store: Blockstore, cap: ReadCap | string): Promis
   const c = typeof cap === 'string' ? parseCap(cap) : cap;
   const manifest = await readManifest(store, c);
   const { refs, listCids } = await resolveChunks(store, await ContentCipher.fromKey(c.key), manifest);
-  return [c.cid, ...listCids, ...refs.map((r) => r.cid)];
+  return [...new Set([c.cid, ...listCids, ...refs.map((r) => r.cid)])];
 }
 
 /** Check that every block exists and verifies in `store` without decrypting chunk payloads. */
