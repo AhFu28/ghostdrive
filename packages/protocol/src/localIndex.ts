@@ -140,7 +140,7 @@ export class LocalIndex {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private dirty = false; private generation = 0;
   private writing: Promise<void> = Promise.resolve();
-  private closed = false; private generation = 0;
+  private closed = false;
 
   private constructor(
     private readonly db: Database,
