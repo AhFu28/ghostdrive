@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cidOf } from '@ghostdrive/protocol';
-import { ProviderHealth, choosePair, filecoinCold, operatorOf } from '../filecoinCold.js';
+import { ProviderHealth, choosePair, filecoinCold, operatorOf, pairFromState } from '../filecoinCold.js';
 import { StorageBroker } from '../storageBroker.js';
 
 const dirs: string[] = [];
@@ -76,4 +76,14 @@ describe.skipIf(!keyFile)('the broker on Filecoin Calibration (live)', () => {
     console.log(`block read back from Filecoin in ${Date.now() - t1} ms`);
     await broker.stop();
   }, 600_000);
+});
+
+describe('pairFromState', () => {
+  it('rejects empty, short and duplicate persisted pairs so the pair is chosen again', () => {
+    expect(pairFromState([], 2)).toBeNull();
+    expect(pairFromState(['7'], 2)).toBeNull();
+    expect(pairFromState(['7', '7'], 2)).toBeNull();
+    expect(pairFromState(undefined, 2)).toBeNull();
+    expect(pairFromState(['7', '9'], 2)).toEqual([7n, 9n]);
+  });
 });
