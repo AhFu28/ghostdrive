@@ -37,12 +37,16 @@ export function parseRef(ref: string): { groupId?: string; kind: string; id: str
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+// The latest valid timestamp among the candidates, or 0 when none is: a
+// source without `updated` (imports, older shapes) must not sort as epoch 0
+// when its creation or entry times are known.
+const timestamp = (...values: unknown[]): number =>
+  Math.max(0, ...values.map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)));
 
 export function noteSources(notes: NotesDocLike): SourceDoc[] {
   return Object.entries(notes)
     .filter((x): x is [string, NonNullable<NotesDocLike[string]>] => !!x[1] && typeof x[1] === 'object')
-    .map(([id, n]) => ({ ref: `note:${id}`, kind: 'note' as const, title: str(n.title).trim() || 'Untitled note', text: `${str(n.title)}\n${str(n.body)}`.trim(), updated: num(n.updated) }))
+    .map(([id, n]) => ({ ref: `note:${id}`, kind: 'note' as const, title: str(n.title).trim() || 'Untitled note', text: `${str(n.title)}\n${str(n.body)}`.trim(), updated: timestamp(n.updated, n.created) }))
     .filter((s) => s.text.length > 0);
 }
 
@@ -63,7 +67,7 @@ export function threadSources(chat: ChatDocLike): SourceDoc[] {
     .filter((x): x is [string, ChatThreadLike] => !!x[1] && typeof x[1] === 'object')
     .map(([id, t]) => {
       const text = (t.entries ?? []).map(line).filter(Boolean).join('\n');
-      return { ref: `thread:${id}`, kind: 'thread' as const, title: str(t.title).trim() || 'Thread', text, updated: num(t.updated) };
+      return { ref: `thread:${id}`, kind: 'thread' as const, title: str(t.title).trim() || 'Thread', text, updated: timestamp(t.updated, t.created, ...(t.entries ?? []).map((e) => e.at)) };
     })
     .filter((s) => s.text.length > 0);
 }
