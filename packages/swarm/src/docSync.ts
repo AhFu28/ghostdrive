@@ -392,19 +392,22 @@ export class DocSync {
       const addrs = this.node.getMultiaddrs().map((m) => m.toString()).slice(0, 8);
       const servers = this.rendezvous.candidates().slice(0, this.opts.presenceServers ?? 3);
       for (const ring of [...this.rings.values()]) {
-        const [today, yesterday] = await Promise.all([this.rendezvousCid(0, ring), this.rendezvousCid(-1, ring)]);
+        if (!this.running) break;
+          const [today, yesterday] = await Promise.all([this.rendezvousCid(0, ring), this.rendezvousCid(-1, ring)]);
         // read by every device of the ring, old builds too: padded only once padded writes are switched on
         const blob = await this.announcement(ring, { inline: false, pad: paddedWrites.presence, max: MAX_BLOB_BYTES });
         const seen = new Set<string>();
         // Every node and both days at once: one round costs one trip instead of six in a row.
-        const answers = await Promise.all(servers.flatMap((server) => [
+        if (!this.running) break;
+          const answers = await Promise.all(servers.flatMap((server) => [
           this.rendezvous.ask(server, today, { blob, addrs }),
           this.rendezvous.ask(server, yesterday, null),
         ]));
         {
           const entries = answers.flat();
           for (const e of entries) {
-            if (seen.has(e.id) || !this.running) continue;
+            if (!this.running) break;
+              if (seen.has(e.id)) continue;
             seen.add(e.id);
             const theirs = this.from(await this.open(decodeBlob(e.blob)).catch(() => undefined), e.id);
             if (!theirs) { this.stats.foreign += 1; continue; }
@@ -413,7 +416,7 @@ export class DocSync {
             // Their heads from the blob first (blocks come through the swarm); then a direct exchange so they get ours.
             await this.accept(theirs.ring, theirs.a, peer);
             // A sibling we keep a stream to gets our edits on it already; only the others need an exchange.
-            if (!this.links.has(e.id)) void this.exchange(peer, theirs.ring);
+            if (this.running && !this.links.has(e.id)) void this.exchange(peer, theirs.ring);
           }
         }
       }
@@ -427,18 +430,24 @@ export class DocSync {
   async discover(only?: SyncRing): Promise<number> {
     if (!this.running) return 0;
     let synced = 0;
-    for (const ring of only ? [only] : [...this.rings.values()]) synced += await this.discoverRing(ring);
+    for (const ring of only ? [only] : [...this.rings.values()]) {
+      if (!this.running) break;
+      synced += await this.discoverRing(ring);
+    }
     return synced;
   }
 
   private async discoverRing(ring: SyncRing): Promise<number> {
     const today = CID.parse(await this.rendezvousCid(0, ring));
+    if (!this.running) return 0;
     void this.node.contentRouting.provide(today, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
     const found = new Map<string, PeerId>();
     // Yesterday too, so two devices on either side of midnight UTC still meet.
     for (const key of [today, CID.parse(await this.rendezvousCid(-1, ring))]) {
+      if (!this.running) break;
       try {
-        for await (const prov of this.node.contentRouting.findProviders(key, { signal: AbortSignal.timeout(15_000) })) {
+        if (!this.running) break;
+          for await (const prov of this.node.contentRouting.findProviders(key, { signal: AbortSignal.timeout(15_000) })) {
           if (prov.id.equals(this.node.peerId)) continue;
           if (prov.multiaddrs.length > 0) await this.node.peerStore.merge(prov.id, { multiaddrs: prov.multiaddrs }).catch(() => undefined);
           found.set(prov.id.toString(), prov.id);
@@ -446,7 +455,10 @@ export class DocSync {
       } catch { /* DHT lookups time out routinely on small networks */ }
     }
     let synced = 0;
-    for (const peer of found.values()) if (await this.exchange(peer, ring)) synced += 1;
+    for (const peer of found.values()) {
+      if (!this.running) break;
+      if (await this.exchange(peer, ring)) synced += 1;
+    }
     return synced;
   }
 }
