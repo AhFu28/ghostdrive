@@ -317,21 +317,22 @@ export class LocalIndex {
   /** Writes the sealed snapshot now if anything changed. Writes are serialised. */
   flush(): Promise<void> {
     if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined; }
-    this.writing = this.writing.then(async () => {
+    const run = async () => {
       if (!this.dirty || this.closed) return;
       this.dirty = false;
-      const plain = this.opts.sqlite.capi.sqlite3_js_db_export(this.db);
+      let plain: Uint8Array | undefined;
       try {
-        const sealed = await this.opts.keys.sealBytes(plain, SNAPSHOT_PURPOSE);
+        plain = this.opts.sqlite.capi.sqlite3_js_db_export(this.db);
+          const sealed = await this.opts.keys.sealBytes(plain, SNAPSHOT_PURPOSE);
         await this.opts.store.write(LocalIndex.snapshotName(this.opts.keys), sealed);
       } catch (err) {
         this.dirty = true;
         this.opts.onPersistError?.(err);
       } finally {
-        plain.fill(0);
+        plain?.fill(0);
       }
-    });
-    return this.writing;
+    };
+    this.writing = this.writing.then(run, run);    return this.writing;
   }
 
   /** Flushes pending changes and frees the database. */
