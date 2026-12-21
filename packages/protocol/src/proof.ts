@@ -6,7 +6,7 @@
  * The nonce forces the prover to hash the bytes now, not to replay a cached digest.
  */
 
-import { bytesEqual, parseCID, sha256, toHex } from './cid.js';
+import { bytesEqual, parseCID, sha256, toHex, verifyBlock } from './cid.js';
 import { concat, randomBytes } from './crypto.js';
 import type { Blockstore } from './blockstore.js';
 
@@ -66,7 +66,7 @@ export interface AuditResult {
   readonly failed: readonly string[];
 }
 
-/** Self-audit: challenge a random sample of locally held blocks against themselves (detects silent corruption). */
+/** Self-audit: verify a random sample of locally held blocks against their CIDs (detects silent corruption). */
 export async function selfAudit(store: Blockstore, sampleSize = 32): Promise<AuditResult> {
   const all: string[] = [];
   for await (const cid of store.keys()) all.push(cid);
@@ -78,9 +78,9 @@ export async function selfAudit(store: Blockstore, sampleSize = 32): Promise<Aud
   const failed: string[] = [];
   for (const cid of sample) {
     try {
-      const challenge = createChallenge(cid);
-      const proof = await answerChallenge(store, challenge);
-      if (!proof || !(await verifyProof(store, challenge, proof))) failed.push(cid);
+      const data = await store.get(cid);
+      
+      if (data === undefined || !(await verifyBlock(data, cid))) failed.push(cid);
     } catch {
       failed.push(cid);
     }
