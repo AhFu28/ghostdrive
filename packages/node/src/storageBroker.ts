@@ -259,7 +259,7 @@ export class StorageBroker {
       while (queue.length) {
         const cid = queue[0]!;
         const bytes = this.ledger.holders(cid) > 0 ? await this.hot.get(cid) : undefined;
-        if (!bytes) { queue.shift(); this.pending.delete(cid); continue; }
+        if (!bytes) { queue.shift(); this.pending.delete(cid); continue; } if (!(await verifyBlock(bytes, cid))) { queue.shift(); this.pending.delete(cid); await this.hot.delete(cid); this.o.log?.(`storage: dropped damaged pending block ${cid}; a re-put can pack it again`); continue; }
         if (!builder.add(cid, bytes)) break;
         queue.shift();
       }
