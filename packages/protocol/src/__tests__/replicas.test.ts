@@ -52,6 +52,20 @@ describe('unique replicas (replicas.ts)', () => {
     expect(REPLICA_SCHEME).toBe('ghostdrive/replica/v1');
   });
 
+  it('registering the same source twice fetches its copy once', async () => {
+    const { deals } = await hotPin(2);
+    const deal = deals[0]!;
+    let fetches = 0;
+    const counting = new MemoryBlockstore();
+    const get = counting.get.bind(counting);
+    counting.get = async (cid: string) => { fetches += 1; return get(cid); };
+    const source = { plain: deal.plain, record: deal.record, dealKey: deal.key };
+    const reader = new ReplicaBlockstore(counting, [source]);
+    reader.add({ plain: deal.plain, record: deal.record, dealKey: new Uint8Array(deal.key) });
+    expect(await reader.get(deal.plain[0]!)).toBeUndefined();
+    expect(fetches).toBe(1);
+  });
+
   it('whitening is its own inverse and depends on the block position', () => {
     const key = replicaDealKey(replicaSetKey(root, 's'), 0, newReplicaNonce());
     const b = bytes(5000, 9);
