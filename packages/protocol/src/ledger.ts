@@ -261,7 +261,19 @@ export class RewardLedger {
       const revoked = this.revokedAt.get(c);
       const started = startOf.get(`${c}|${r.body.job_id ?? ''}`);
       if (revoked !== undefined && started !== undefined && started >= revoked && (r.body.event_type === 'applied' || r.body.event_type === 'evaluated')) {
-        if (r.body.event_type === 'applied') this.consentViolations.push({ commitment: c, operator: signer, job: r.body.job_id ?? '', startedAt: started, revokedAt: revoked });
+        if (r.body.event_type === 'applied') {
+          const violation = { commitment: c, operator: signer, job: r.body.job_id ?? '', startedAt: started, revokedAt: revoked };
+          // Re-ingesting the same chain must not duplicate the evidence.
+          const seen = this.consentViolations.some(
+            (v) =>
+              v.commitment === violation.commitment &&
+              v.operator === violation.operator &&
+              v.job === violation.job &&
+              v.startedAt === violation.startedAt &&
+              v.revokedAt === violation.revokedAt,
+          );
+          if (!seen) this.consentViolations.push(violation);
+        }
         continue;
       }
       if (r.body.event_type === 'applied' && !this.used.has(c)) { this.used.set(c, { job: r.body.job_id ?? '' }); n += 1; }
