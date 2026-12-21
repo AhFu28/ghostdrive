@@ -49,7 +49,7 @@ describe('acceptTicket with a different vault', () => {
     await writeTickets(dir, [{ ticket: old, current: {} }]);
     const fresh = await signRepairTicket(ring, await body(VAULT_B, now, now + 3600));
     const result = await acceptTicket(dir, fresh, DELEGATE);
-    expect(result.ok).toBe(true);
+    expect(result.accepted).toBe(true);
     const held = await loadTickets(dir);
     expect(held).toHaveLength(1);
     expect(held[0].ticket.body.vault).toBe(VAULT_B);
@@ -63,7 +63,7 @@ describe('acceptTicket with a different vault', () => {
     await writeTickets(dir, [{ ticket: old, current: {} }]);
     const fresh = await signRepairTicket(ring, await body(VAULT_B, now, now + 3600));
     const result = await acceptTicket(dir, fresh, DELEGATE);
-    expect(result.ok).toBe(false);
+    expect(result.accepted).toBe(false);
     const held = await loadTickets(dir);
     expect(held[0].ticket.body.vault).toBe(VAULT_A);
   });
