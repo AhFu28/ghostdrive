@@ -88,7 +88,7 @@ export class TieredBlockstore implements Blockstore {
   }
 
   async delete(cid: string): Promise<void> {
-    await Promise.all(this.tiers.map((t) => t.delete(cid).catch(() => undefined)));
+    const results = await Promise.allSettled(this.tiers.map((t) => t.delete(cid))); const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected'); if (failures.length) throw new AggregateError(failures.map((r) => r.reason), `delete failed on ${failures.length} tier(s)`);
   }
 
   keys(): AsyncIterable<string> { return (this.tiers[0] as Blockstore).keys(); }
