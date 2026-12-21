@@ -161,7 +161,7 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
       base64: z.string().max(2_000_000).optional().describe('Binary content, base64'),
     },
   }, ({ name, mime, text: body, base64 }) => guard(async () => {
-    if (body === undefined && base64 === undefined) return fail('give "text" or "base64"');
+    if (body === undefined && base64 === undefined) return fail('give "text" or "base64"'); if (body !== undefined && base64 !== undefined) return fail('give either "text" or "base64", not both');
     const bytes = body !== undefined ? new TextEncoder().encode(body) : new Uint8Array(Buffer.from(base64 ?? '', 'base64'));
     const type = mime ?? (body !== undefined ? 'text/plain' : 'application/octet-stream');
     // a file with this name is newer-version-wins in the vault and on disk (client sync), and no card was shown for this
