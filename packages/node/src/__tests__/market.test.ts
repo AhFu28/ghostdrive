@@ -46,6 +46,22 @@ describe('selectProviders', () => {
     expect(() => selectProviders([a, sameSubnet, samePeer, sameWallet], new Map(), { count: 2, shardGiB: 1 })).toThrow(NotEnoughProvidersError);
   });
 
+  it('backtracks when the best provider blocks a feasible set', () => {
+    // A blocks B by subnet and C by cohort: greedy takes A + D and stalls,
+    // but B + C + D is feasible.
+    const a = listing({ ip: '203.0.113.5', region: 'DE', pricePerGiBEpoch: 1n });
+    const b = listing({ ip: '203.0.113.99', region: 'FR', pricePerGiBEpoch: 2n });
+    const c = listing({ ip: '192.0.2.5', region: 'SG', pricePerGiBEpoch: 3n });
+    const d = listing({ ip: '198.51.100.5', region: 'NL', pricePerGiBEpoch: 4n });
+    const picked = selectProviders([a, b, c, d], new Map(), {
+      count: 3,
+      shardGiB: 1,
+      maxPerCohort: 1,
+      cohorts: { pinned: { [a.address]: 'acme', [c.address]: 'acme' } },
+    });
+    expect(picked.map((p) => p.address)).toEqual([b.address, c.address, d.address]);
+  });
+
   it('spreads across regions first and repeats a region only when it must', () => {
     const de1 = listing({ region: 'DE' });
     const de2 = listing({ region: 'DE' });
