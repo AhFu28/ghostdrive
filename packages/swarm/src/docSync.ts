@@ -396,6 +396,7 @@ export class DocSync {
         // read by every device of the ring, old builds too: padded only once padded writes are switched on
         const blob = await this.announcement(ring, { inline: false, pad: paddedWrites.presence, max: MAX_BLOB_BYTES });
         const seen = new Set<string>();
+          const exchanged = new Set<string>();
         // Every node and both days at once: one round costs one trip instead of six in a row.
         const answers = await Promise.all(servers.flatMap((server) => [
           this.rendezvous.ask(server, today, { blob, addrs }),
@@ -404,8 +405,12 @@ export class DocSync {
         {
           const entries = answers.flat();
           for (const e of entries) {
-            if (seen.has(e.id) || !this.running) continue;
-            seen.add(e.id);
+            // One device can appear with a stale blob on one node and its fresh
+              // announcement on another: dedupe by id+blob, not id alone, or the
+              // stale entry hides the fresh one for the whole round.
+              const key = e.id + '\n' + e.blob;
+              if (seen.has(key) || !this.running) continue;
+              seen.add(key);
             const theirs = this.from(await this.open(decodeBlob(e.blob)).catch(() => undefined), e.id);
             if (!theirs) { this.stats.foreign += 1; continue; }
             const peer = peerIdFromString(e.id);
@@ -413,7 +418,7 @@ export class DocSync {
             // Their heads from the blob first (blocks come through the swarm); then a direct exchange so they get ours.
             await this.accept(theirs.ring, theirs.a, peer);
             // A sibling we keep a stream to gets our edits on it already; only the others need an exchange.
-            if (!this.links.has(e.id)) void this.exchange(peer, theirs.ring);
+            if (!this.links.has(e.id) && !exchanged.has(e.id)) { exchanged.add(e.id); void this.exchange(peer, theirs.ring); }
           }
         }
       }
