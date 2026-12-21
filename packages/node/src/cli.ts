@@ -600,7 +600,7 @@ program.command('prove <cap>').description('answer a StorageEscrow epoch: segmen
     const { answerEpoch, fetchDrandSignature, fromHex, mixBeacon, toHex } = await import('@ghostdrive/protocol');
     const tree = await storageTreeFor(cap);
     const drandSig = o.drandRound ? await fetchDrandSignature(BigInt(o.drandRound)) : new Uint8Array(0);
-    const beacon = await mixBeacon(fromHex(o.beacon), drandSig);
+    const beacon = await mixBeacon(fromHex(o.beacon), o.drandRound ? drandSig : undefined);
     const proofs = await answerEpoch(tree, beacon, BigInt(o.deal), BigInt(o.epoch), Number(o.challenges));
     print({
       deal: o.deal, epoch: o.epoch, drandSignature: `0x${toHex(drandSig)}`,
