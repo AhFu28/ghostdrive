@@ -243,7 +243,7 @@ export async function sealMessage(sender: Identity, senderMailbox: Mailbox, to: 
     const { cipherText, sharedSecret } = XWing.encapsulate(base32Decode(to.boxKey));
     const key = await aesFromShared(sharedSecret, MSG_INFO_PQ);
     sharedSecret.fill(0);
-    const head = { v: 2 as const, id, to: to.ghostId.toLowerCase(), from: sender.ghostId, kem: base32Encode(cipherText) };
+    const head = { v: 2 as const, id, to: to.ghostId.replace(/\s+/g, '').toLowerCase(), from: sender.ghostId, kem: base32Encode(cipherText) };
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad(head) as BufferSource }, key, plain as BufferSource));
     const partial = { ...head, iv: base32Encode(iv), ct: base32Encode(ct) };
@@ -253,7 +253,7 @@ export async function sealMessage(sender: Identity, senderMailbox: Mailbox, to: 
   let eph: { priv: CryptoKey; pub: Uint8Array };
   try { eph = await importX25519Private(seed); } finally { seed.fill(0); }
   const key = await messageKey(eph.priv, base32Decode(to.boxKey));
-  const head = { v: 1 as const, id, to: to.ghostId.toLowerCase(), from: sender.ghostId, eph: base32Encode(eph.pub) };
+  const head = { v: 1 as const, id, to: to.ghostId.replace(/\s+/g, '').toLowerCase(), from: sender.ghostId, eph: base32Encode(eph.pub) };
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad(head) as BufferSource }, key, plain as BufferSource));
   const partial = { ...head, iv: base32Encode(iv), ct: base32Encode(ct) };
