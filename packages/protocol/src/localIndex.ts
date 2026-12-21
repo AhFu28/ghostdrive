@@ -86,8 +86,8 @@ export class OpfsSnapshotStore implements SnapshotStore {
 
   async write(name: string, bytes: Uint8Array): Promise<void> {
     const w = await (await (await this.dir()).getFileHandle(name, { create: true })).createWritable();
-    await w.write(bytes);
-    await w.close(); // the file is replaced atomically on close
+    try { await w.write(bytes); await w.close(); } catch (e) { await w.abort().catch(() => undefined); throw e; }
+      // the file is replaced atomically on close
   }
 }
 
