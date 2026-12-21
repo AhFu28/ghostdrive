@@ -50,3 +50,19 @@ describe('the node model fitted to this machine', () => {
     expect(await ai.status()).toMatchObject({ ok: false, model: 'qwen3.5:4b' });
   });
 });
+
+describe('aborting an upstream chat', () => {
+  it('settles a hanging upstream fetch when the caller signal aborts', async () => {
+    const fake = ((_url: string, init: { signal: AbortSignal }) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      })) as unknown as typeof fetch;
+    const client = new AbortController();
+    const chat = new AiUpstream(aiConfigSchema.parse({ model: 'qwen3.5:4b' }), fake).chat(
+      [{ role: 'user', content: 'x' }],
+      { signal: client.signal },
+    );
+    client.abort();
+    await expect(chat).rejects.toThrow();
+  });
+});
