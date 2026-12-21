@@ -132,7 +132,7 @@ export class StorageBroker {
   private persisted = 0;
   private readonly hot: FsBlockstore;
   private readonly index = new Map<string, { segment: SegmentRecord; offset: number; length: number }>();
-  private readonly segments: SegmentRecord[] = [];
+  private readonly segments: SegmentRecord[] = []; unrecorded: SegmentRecord[] = [];
   /** Kept blocks not on Filecoin yet, oldest first. */
   private readonly pending = new Map<string, { size: number; since: number }>();
   private flushing: Promise<void> = Promise.resolve();
@@ -246,8 +246,9 @@ export class StorageBroker {
   private coldFailures = 0;
   private coldRetryAt = 0;
 
-  private async flushOnce(force: boolean): Promise<void> {
-    if (this.pending.size === 0) return;
+  private async appendRecord(record: SegmentRecord): Promise<void> { try { await appendFile(this.file('segments.jsonl'), JSON.stringify(record) + '
+', { mode: 0o600 }); } catch (err) { if (!this.unrecorded.includes(record)) this.unrecorded.push(record); throw err; } } private async recordSegment(record: SegmentRecord): Promise<void> { await this.appendRecord(record); this.addSegment(record); for (const e of record.entries) { this.pending.delete(e[0]); if (!this.ledger.hotWanted(e[0])) await this.hot.delete(e[0]); } } private async flushOnce(force: boolean): Promise<void> {
+    while (this.unrecorded.length) { await this.recordSegment(this.unrecorded[0]!); this.unrecorded.shift(); } if (this.pending.size === 0) return;
     if (!force && this.now() < this.coldRetryAt) return;
     let bytes = 0;
     let oldest = Infinity;
@@ -276,8 +277,8 @@ export class StorageBroker {
         id: `${this.now()}-${this.segments.length}`, pieceCid: placed.pieceCid, copies: placed.copies, payloadBytes: seg.payloadBytes, at: this.now(),
         entries: seg.entries.map((e) => [e.cid, e.offset, e.length] as const),
       };
-      await appendFile(this.file('segments.jsonl'), JSON.stringify(record) + '\n', { mode: 0o600 });
-      this.addSegment(record);
+      await this.recordSegment(record); if (false) await appendFile(this.file('segments.jsonl'), JSON.stringify(record) + '\n', { mode: 0o600 });
+       
       for (const e of seg.entries) {
         this.pending.delete(e.cid);
         // cold blocks live on Filecoin only from here on
