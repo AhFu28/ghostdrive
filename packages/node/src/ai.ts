@@ -150,7 +150,7 @@ export class AiUpstream {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body),
-        signal: signal ?? AbortSignal.timeout(180_000),
+        signal: AbortSignal.any([AbortSignal.timeout(180_000), ...(signal ? [signal] : [])]),
       });
     } catch (err) {
       throw new AiUpstreamError(503, `cannot reach ${this.config.kind} at ${this.base}: ${err instanceof Error ? err.message : String(err)}`);
