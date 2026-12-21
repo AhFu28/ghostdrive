@@ -88,11 +88,14 @@ export async function verifySuccession(s: Succession): Promise<boolean> {
  */
 export async function previousGhostIds(history: readonly Succession[] | undefined, current: string): Promise<string[]> {
   const out: string[] = [];
-  let at = current;
+  // Compare spellings, not strings: an uppercase or grouped Ghost ID is the
+  // same ID. The history and the result keep their original spelling.
+  const norm = (id: string): string => id.replace(/\s+/g, '').toLowerCase();
+  let at = norm(current);
   for (const s of [...(history ?? [])].reverse()) {
-    if (s.to !== at || !(await verifySuccession(s))) break;
+    if (norm(s.to) !== at || !(await verifySuccession(s))) break;
     out.push(s.from);
-    at = s.from;
+    at = norm(s.from);
   }
   return out;
 }
