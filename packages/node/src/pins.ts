@@ -132,7 +132,7 @@ export async function createPin(
       // epoch scaled to that epoch's length so the same months cost the same.
       const kept = keptSchedule(existing.terms, terms);
       const priced = existing.terms.decimals ?? 18;
-      if (existing.deals.some((d) => d.dealId !== null) || (priced === quote.decimals && existing.terms.pricePerGiBEpoch === kept.pricePerGiBEpoch)) {
+      if (existing.deals.some((d) => d.dealId !== null) || (priced === quote.decimals && existing.terms.pricePerGiBEpoch === kept.pricePerGiBEpoch && existing.terms.epochs === kept.epochs)) {
         return null;
       }
       Object.assign(existing, { terms: kept });
