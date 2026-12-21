@@ -247,7 +247,13 @@ export class BlockExchange {
   }
 
   private async verified(cid: string, res: Uint8Array, peer: string): Promise<Uint8Array | undefined> {
-    if (res[0] !== BlockStatus.Found) return undefined;
+    if (res[0] !== BlockStatus.Found) {
+      // An unknown status is not a miss: the peer is speaking something else
+      // (or garbling), so the caller may ask again instead of cooling the
+      // peer down as if it had said it lacks the block.
+      if (res[0] !== BlockStatus.NotFound && res[0] !== BlockStatus.RateLimited) this.transportFailed.add(peer);
+      return undefined;
+    }
     const block = res.slice(1);
     if (!(await verifyBlock(block, cid))) {
       this.stats.rejected += 1;
