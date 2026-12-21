@@ -79,6 +79,30 @@ describe('multipath retrieval', () => {
     expect(asked).not.toEqual(ids);
   });
 
+  it('bans a liar found through the DHT fallback', async () => {
+    const sim = simSwarm([{ rttMs: 5, bytesPerMs: 50_000, liar: true }], BLOCK);
+    const liar = sim.node.getPeers()[0]!;
+    (sim.node as { contentRouting: unknown }).contentRouting = {
+      findProviders: async function* () {
+        yield { id: liar, multiaddrs: [] };
+      },
+      provide: async () => undefined,
+    };
+    const net = new NetworkBlockstore(sim.node, new MemStore(), sim.exchange, {
+      provide: false,
+      fanout: 0,
+      timeoutMs: 5_000,
+    });
+    const cid = 'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzrluzuzjevtenxquvyku';
+    expect(await net.get(cid)).toBeUndefined();
+    const source = net.sources().find((s) => s.peer === 'peer-0');
+    expect(source?.banned).toBe(true);
+    expect(source?.rejected).toBeGreaterThan(0);
+    expect(net.multipath.banned).toBe(1);
+    // The rejection flag was consumed by the DHT path, not left for the next request.
+    expect(sim.exchange.takeRejected?.(liar) ?? 0).toBe(0);
+  });
+
   it('reports what each source delivered', async () => {
     const { net } = await read([fast, fast], 64);
     const total = net.sources().reduce((a, s) => a + s.blocks, 0);
