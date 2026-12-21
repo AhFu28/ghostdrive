@@ -97,10 +97,10 @@ function slug(s: string): string {
 const text = (v: unknown): { content: { type: 'text'; text: string }[] } => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) }] });
 const fail = (message: string): { content: { type: 'text'; text: string }[]; isError: true } => ({ content: [{ type: 'text', text: message }], isError: true });
 
-function isTextual(mime: string, bytes: Uint8Array): boolean {
-  if (/^(text\/|application\/(json|xml|x-yaml|yaml|csv|x-ndjson|javascript))/i.test(mime)) return true;
-  const head = bytes.subarray(0, 4096);
-  return !head.includes(0);
+export function isTextual(mime: string, bytes: Uint8Array): boolean { const type = mime.split(';')[0].trim().toLowerCase(); const textual = type === 'image/svg+xml' || /^(text\/|application\/(json|xml|x-yaml|yaml|csv|x-ndjson|javascript))/.test(type) || /\+(json|xml)$/.test(type); const binary = !textual && (/^(image|audio|video|font)\//.test(type) || /^application\/(pdf|zip|x-zip-compressed|gzip|x-gzip|x-tar|x-7z-compressed|x-rar-compressed|octet-stream|msword|vnd\.|wasm|x-executable|protobuf|x-protobuf)/.test(type)); if (binary) return false;
+  if (bytes.includes(0)) return false; try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); return true; } catch { return false; }
+   
+   
 }
 
 export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer {
