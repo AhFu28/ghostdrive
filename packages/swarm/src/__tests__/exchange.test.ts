@@ -41,7 +41,9 @@ describe('BlockExchange served accounting', () => {
     const { exchange, served } = setup(async () => {
       writes += 1;
       if (writes > 1) throw new Error('write failed');
-    }, [cid, cid, cid]);
+    }, [`${cid}
+${cid}
+${cid}`]);
     await (exchange as never as { serveMany: (s: unknown, p: string) => Promise<void> }).serveMany(stream, 'peer');
     expect(exchange.stats.served).toBe(1);
     expect(exchange.stats.servedBytes).toBe(3);
