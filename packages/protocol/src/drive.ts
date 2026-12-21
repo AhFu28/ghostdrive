@@ -291,13 +291,13 @@ export class Drive {
     report({ phase: 'encrypting', done, total: size });
     let seen = 0; const hasher2 = createSha256();
     const counted = async function* (): AsyncGenerator<Uint8Array> {
-      for await (const piece of open()) { seen += piece.length; yield piece; }
+      for await (const piece of open()) { seen += piece.length; hasher2.update(piece); yield piece; }
     };
     const result = await this.ingest(chunkStream(counted(), chunking), plaintextHash, size, options, (n) => {
       done += n;
       report({ phase: 'encrypting', done, total: size });
     }, size);
-    if (seen !== size) throw new DriveError('the stream changed between the hash pass and the encryption pass');
+    if (!bytesEqual(await hasher2.digest(), plaintextHash)) throw new DriveError('putStream source changed between passes (same size, different bytes)'); if (seen !== size) throw new DriveError('the stream changed between the hash pass and the encryption pass');
     return result;
   }
 
