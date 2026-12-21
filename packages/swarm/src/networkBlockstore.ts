@@ -520,6 +520,26 @@ export class NetworkBlockstore implements Blockstore {
         w.tried.add(p.toString());
         if (w.settled) return;
         const block = (await this.exchange.fetchManyFrom(p, [w.cid], Math.max(1000, w.deadline - Date.now()))).get(w.cid);
+        // Consume the exchange flags here, as wantFrom does: a provider that
+        // lied through the DHT fallback is banned, and no stale flag is left
+        // to be attributed to the next request.
+        const lied = this.exchange.takeRejected?.(p) ?? 0;
+        const broke = this.exchange.takeTransportFailure(p);
+        const s = this.source(p.toString());
+        s.requests += 1;
+        if (lied > 0) {
+          s.rejected += lied;
+          this.banned.set(p.toString(), Date.now());
+          this.holders.delete(p.toString());
+          this.multipath.banned += 1;
+        } else if (block) {
+          s.blocks += 1;
+          s.bytes += block.length;
+          this.holders.set(p.toString(), Date.now());
+          this.misses.delete(p.toString());
+        } else if (!broke) {
+          this.misses.set(p.toString(), Date.now());
+        }
         if (block) { await this.settle(w, block, p.toString()); return; }
       }
     } catch {
