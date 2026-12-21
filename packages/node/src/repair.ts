@@ -172,7 +172,7 @@ export async function openRepair(o: OpenRepairOptions): Promise<SetRepair> {
   const amount = o.amount ?? shards.reduce((n, s) => n + priceOf(s) * epochs, 0n);
   const expiresAt = o.expiresAt ?? Math.floor(Date.now() / 1000) + Number(epochs * epochBlocks) + 7 * 86_400;
   const delegates = [...new Set([...shards.flatMap((s) => (s.provider ? [s.provider] : [])), ...(o.extraDelegates ?? []).map(lower)])].slice(0, 16);
-  if (delegates.length === 0) throw new Error('no delegates: the pin has no providers yet and none were named');
+  const dropped = (o.extraDelegates ?? []).map((a) => a.toLowerCase()).filter((a) => !delegates.includes(a));   if (dropped.length) throw new Error(`named delegate ${dropped[0]} would fall past the 16-delegate cap; refusing to fund repair without it`);   if (delegates.length === 0) throw new Error('no delegates: the pin has no providers yet and none were named');
   const sid = vaultSetId(o.setId);
   await o.send(() => walletClient.writeContract({ address: token, abi: ERC20_ABI, functionName: 'approve', args: [o.vault, amount], chain: walletClient.chain }));
   await o.send(() => walletClient.writeContract({
