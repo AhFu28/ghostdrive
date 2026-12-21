@@ -114,3 +114,33 @@ describe('LocalIndex', () => {
     expect(again.count()).toBe(1);
   });
 });
+
+describe('LocalIndex flush chain', () => {
+  it('a failed snapshot export does not poison later flushes', async () => {
+    let exports = 0;
+    const errors: unknown[] = [];
+    const flaky = {
+      ...sqlite,
+      capi: {
+        ...sqlite.capi,
+        sqlite3_js_db_export: (...args: Parameters<typeof sqlite.capi.sqlite3_js_db_export>) => {
+          exports += 1;
+          if (exports === 1) throw new Error('export failed');
+          return sqlite.capi.sqlite3_js_db_export(...args);
+        },
+      },
+    } as unknown as typeof sqlite;
+    const keys = await ring(9);
+    const store = new MemorySnapshotStore();
+    const idx = await LocalIndex.open({ keys, store, sqlite: flaky, onPersistError: (e) => errors.push(e) });
+    idx.upsert([entry(1)]);
+    await idx.flush();
+    expect(errors).toHaveLength(1);
+    await idx.flush();
+    expect(exports).toBe(2);
+    await idx.close();
+    const again = await LocalIndex.open({ keys, store, sqlite });
+    expect(again.count()).toBe(1);
+    await again.close();
+  });
+});
