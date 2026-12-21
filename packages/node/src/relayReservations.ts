@@ -35,7 +35,7 @@ export const PUBLIC_RELAY_MAX_CONNECTIONS = 2600;
 export const RESERVATION_GRACE_MS = 2 * minute;
 
 interface ReservationEntry { readonly signal?: { clear?: () => void } }
-interface ReservationMap { get(peer: PeerId): ReservationEntry | undefined; delete(peer: PeerId): unknown; readonly size: number }
+interface ReservationMap { get(peer: PeerId): ReservationEntry | undefined; delete(peer: PeerId): unknown; keys(): Iterable<PeerId>; readonly size: number }
 
 /** The relay server's live reservation table, or null when this node runs no relay server. */
 export function reservationTable(libp2p: Libp2p): ReservationMap | null {
@@ -55,8 +55,7 @@ export function releaseOnDisconnect(libp2p: Libp2p, graceMs = RESERVATION_GRACE_
     const t = pending.get(id);
     if (t) { clearTimeout(t); pending.delete(id); }
   };
-  const onDisconnect = (e: CustomEvent<PeerId>): void => {
-    const peer = e.detail;
+  const schedule = (peer: PeerId): void => {
     const id = peer.toString();
     if (!table.get(peer)) return;
     cancel(id);
@@ -72,8 +71,16 @@ export function releaseOnDisconnect(libp2p: Libp2p, graceMs = RESERVATION_GRACE_
     pending.set(id, t);
   };
   const onConnect = (e: CustomEvent<PeerId>): void => cancel(e.detail.toString());
+  const onDisconnect = (e: CustomEvent<PeerId>): void => schedule(e.detail);
   libp2p.addEventListener('peer:disconnect', onDisconnect);
   libp2p.addEventListener('peer:connect', onConnect);
+  // A peer that left before this watcher started never fires peer:disconnect,
+  // so its reservation would sit until TTL. Sweep the table once (listeners
+  // first, so nothing is missed): anyone already gone gets the same grace,
+  // and a reconnect inside it cancels through onConnect.
+  for (const peer of table.keys()) {
+    if (libp2p.getConnections(peer).length === 0) schedule(peer);
+  }
   return () => {
     libp2p.removeEventListener('peer:disconnect', onDisconnect);
     libp2p.removeEventListener('peer:connect', onConnect);
