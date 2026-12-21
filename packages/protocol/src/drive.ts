@@ -8,7 +8,7 @@ import { chunk, chunkStream, DEFAULT_CHUNKING, CHUNKING_ALGO, MAX_PLAINTEXT_CHUN
 import type { KeyRing} from './crypto.js';
 import { ContentCipher, base64urlDecode, base64urlEncode, type KeyPolicy } from './crypto.js';
 import {
-  decodeChunkList, decodeManifest, encodeChunkList, encodeManifest, formatCap, parseCap, MAX_REFS_PER_BLOCK,
+  decodeChunkList, decodeManifest, encodeChunkList, encodeManifest, formatCap, parseCap, MAX_REFS_PER_BLOCK, splitChunkRefs, IPFS_LEAF_MAX,
   type ChunkRef, type FileManifest, type ListRef, type ReadCap,
 } from './manifest.js';
 import type { Blockstore } from './blockstore.js';
@@ -344,12 +344,12 @@ export class Drive {
       return cid;
     };
 
-    const perBlock = Math.min(options.maxRefsPerBlock ?? MAX_REFS_PER_BLOCK, MAX_REFS_PER_BLOCK);
+    const perBlock = Math.min(options.maxRefsPerBlock ?? MAX_REFS_PER_BLOCK, MAX_REFS_PER_BLOCK); const groups = splitChunkRefs(refs, IPFS_LEAF_MAX, perBlock); const inline = groups.length === 1 && splitChunkRefs(refs, IPFS_LEAF_MAX - 1024, perBlock).length === 1;
     let lists: ListRef[] | undefined;
-    if (refs.length > perBlock) {
+    if (!inline) {
       lists = [];
-      for (let i = 0; i < refs.length; i += perBlock) {
-        const part = refs.slice(i, i + perBlock);
+      for (const part of groups) {
+        /* part is one leaf-sized group */
         lists.push({ cid: await store(await cipher.encryptList(encodeChunkList(part))), count: part.length });
       }
       if (lists.length > MAX_REFS_PER_BLOCK) throw new DriveError('file too large for a two-level manifest');
