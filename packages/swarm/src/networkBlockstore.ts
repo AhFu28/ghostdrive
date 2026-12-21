@@ -139,7 +139,7 @@ interface Waiter {
   hedgePeer: string | undefined;
   /** On a DHT lookup right now. */
   dht: boolean;
-  settled: boolean;
+  settled: boolean; deleted: boolean;
 }
 
 /** Ready for a source: not asked anywhere (or asked once and waiting for its hedge), not on the DHT. */
@@ -199,7 +199,7 @@ export class NetworkBlockstore implements Blockstore {
     const promise = new Promise<Uint8Array | undefined>((r) => { resolve = r; });
     this.waiting.set(cid, {
       cid, deadline: Date.now() + this.timeoutMs, promise, resolve, tried: new Set(), broken: new Map(),
-      inflight: new Set(), reqs: new Set(), hedgeWanted: false, hedgePeer: undefined, dht: false, settled: false,
+      inflight: new Set(), reqs: new Set(), hedgeWanted: false, hedgePeer: undefined, dht: false, settled: false, deleted: false,
     });
     this.scheduleFlush();
     return promise;
@@ -210,7 +210,7 @@ export class NetworkBlockstore implements Blockstore {
   }
 
   delete(cid: string): Promise<void> {
-    return this.local.delete(cid);
+    const w = this.waiting.get(cid); if (w) w.deleted = true; return this.local.delete(cid).catch((err) => { if (w) w.deleted = false; throw err; });
   }
 
   keys(): AsyncIterable<string> {
@@ -286,7 +286,7 @@ export class NetworkBlockstore implements Blockstore {
       // (a request whose own last block just arrived is finishing anyway: nothing to cancel)
       if (!r.done && r.peer !== from && r.waiters.every((x) => x.settled)) { r.done = true; r.ctl.abort(); this.multipath.cancelled += 1; }
     }
-    if (block) {
+    if (block && !w.deleted) {
       await this.local.put(w.cid, block).catch(() => undefined);
       this.announce(w.cid, false);
     }
