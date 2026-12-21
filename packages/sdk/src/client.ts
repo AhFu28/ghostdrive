@@ -292,15 +292,19 @@ export class Messages {
   /** Seal a text (and optionally a file capability) to a Ghost ID and hand it to the node for delivery. */
   async send(to: string, text: string, opts: { boxKey?: string; cap?: string } = {}): Promise<{ id: string; state: string; detail?: string }> {
     const keys = this.need();
+    // Accept the grouped Ghost ID format shown for typing: strip the group
+    // spaces (and case) before lookup and sealing, so the envelope names the
+    // canonical recipient.
+    const recipient = to.replace(/\s+/g, '').toLowerCase();
     const [identity, mailbox] = await Promise.all([keys.identity(), keys.mailbox()]);
     let boxKey = opts.boxKey;
     if (!boxKey) {
-      const found = await this.gd.json<{ record?: { boxKey: string } }>('POST', '/v1/lookup', { ghostId: to }).catch(() => null);
+      const found = await this.gd.json<{ record?: { boxKey: string } }>('POST', '/v1/lookup', { ghostId: recipient }).catch(() => null);
       boxKey = found?.record?.boxKey;
       if (!boxKey) throw new GhostdriveError('nobody is receiving for that Ghost ID right now; pass their mailbox key as boxKey');
     }
     const body: Omit<MessageBody, 'boxKey'> = { text, at: Date.now(), ...(opts.cap ? { cap: opts.cap } : {}) };
-    const envelope = await sealMessage(identity, mailbox, { ghostId: to, boxKey }, body);
+    const envelope = await sealMessage(identity, mailbox, { ghostId: recipient, boxKey }, body);
     const r = await this.gd.json<{ ok: true; id: string; state: string; detail?: string }>('POST', '/v1/send', { envelope, at: Date.now() });
     return { id: r.id, state: r.state, ...(r.detail ? { detail: r.detail } : {}) };
   }
