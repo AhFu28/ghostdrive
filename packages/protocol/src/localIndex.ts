@@ -339,6 +339,6 @@ export class LocalIndex {
     if (this.closed) return;
     await this.flush();
     this.closed = true;
-    this.db.close();
+    this.db.close(); }
   }
 }
