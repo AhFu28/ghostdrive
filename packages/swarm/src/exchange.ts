@@ -107,7 +107,7 @@ export class BlockExchange {
   /** Peers that refused the want-list protocol; they are asked one block per stream. */
   private readonly legacy = new Set<string>();
   /** Blocks per peer that failed verification since the caller last asked (see takeRejected). */
-  private readonly lied = new Map<string, number>();
+  private readonly lied = new Map<string, number>(); private readonly rateLimitedFrom = new Set<string>();
   /**
    * Peers served nothing, as if we held none of their blocks (devices the person revoked). A revoked device still
    * learns new document heads from sealed presence entries, but the blocks behind them live only on the person's
@@ -239,7 +239,7 @@ export class BlockExchange {
   }
 
   /** Blocks from `peer` that failed verification since the last call (and resets the count): a peer that lies. */
-  takeRejected(peer: PeerId): number {
+  takeRateLimited(peer: PeerId): boolean { return this.rateLimitedFrom.delete(peer.toString()); } takeRejected(peer: PeerId): number {
     const key = peer.toString();
     const n = this.lied.get(key) ?? 0;
     this.lied.delete(key);
@@ -247,7 +247,7 @@ export class BlockExchange {
   }
 
   private async verified(cid: string, res: Uint8Array, peer: string): Promise<Uint8Array | undefined> {
-    if (res[0] !== BlockStatus.Found) return undefined;
+    if (res[0] === BlockStatus.RateLimited) this.rateLimitedFrom.add(peer); if (res[0] !== BlockStatus.Found) return undefined;
     const block = res.slice(1);
     if (!(await verifyBlock(block, cid))) {
       this.stats.rejected += 1;
