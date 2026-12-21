@@ -50,7 +50,7 @@ export interface UploadMeta {
 export interface UploadResult {
   readonly cap: string;
   readonly cid: string;
-  readonly stats: PutStats;
+  readonly stats: PutStats; readonly listed?: boolean;
 }
 
 export type UploadStatus = UploadMeta & { offset: number; result?: UploadResult };
@@ -158,7 +158,7 @@ export class UploadSessions {
     });
   }
 
-  async remove(id: string): Promise<void> {
+  async markListed(id: string): Promise<void> { return this.serial(id, async () => { const done = await readFile(this.done(id), 'utf8').then((t) => JSON.parse(t) as UploadResult, () => null); if (done && !done.listed) await writeFile(this.done(id), JSON.stringify({ ...done, listed: true }), { mode: 0o600 }); }); } async remove(id: string): Promise<void> {
     if (!ID.test(id)) throw new UploadError(404, 'no such upload');
     await rm(this.part(id), { force: true });
     await rm(this.done(id), { force: true });
