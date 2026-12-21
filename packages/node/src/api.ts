@@ -83,6 +83,13 @@ export async function readJson(req: IncomingMessage, limit = MAX_JSON_BYTES): Pr
   try { return JSON.parse(Buffer.from(bytes).toString('utf8')) as Record<string, unknown>; } catch { throw new HttpError(400, 'invalid JSON'); }
 }
 
+/** Like readJson, but an empty body reads as {} (chunked bodies included). */
+export async function readOptionalJson(req: IncomingMessage, limit = MAX_JSON_BYTES): Promise<Record<string, unknown>> {
+  const bytes = await readBody(req, limit);
+  if (bytes.length === 0) return {};
+  try { return JSON.parse(Buffer.from(bytes).toString('utf8')) as Record<string, unknown>; } catch { throw new HttpError(400, 'invalid JSON'); }
+}
+
 function capFrom(body: Record<string, unknown>): string {
   const cap = typeof body.cap === 'string' ? body.cap : '';
   try { parseCap(cap); } catch { throw new HttpError(400, 'valid "cap" required'); }
@@ -405,7 +412,7 @@ export function createApiServer(node: GhostNode, token: string, options: ApiOpti
         if (route === 'POST /v1/audit') {
           // { full: true } reads every block (a sample of 64 can miss the one corrupt block); { repair: true } fetches
           // each failed block again from peers or the backup (the verifying store has already set the bad copy aside).
-          const body = req.headers['content-length'] && req.headers['content-length'] !== '0' ? await readJson(req) : {};
+          const body = await readOptionalJson(req);
           const result = await selfAudit(node.local, body.full === true ? Number.POSITIVE_INFINITY : 64);
           if (body.repair !== true || result.failed.length === 0) return send(res, 200, result);
           const repaired: string[] = [];
