@@ -10,7 +10,7 @@ function entry(id: number) {
     info: {
       endpoint: `/dns4/p${id}.example/tcp/4001/p2p/12D3KooWProvider${id}`,
       stake: 1000n,
-      price: 10n,
+      pricePerGiBEpoch: 10n,
       capacityGiB: 100,
       region: '0x5553' as const,
       registeredAt: 1n,
