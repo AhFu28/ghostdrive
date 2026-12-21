@@ -70,6 +70,8 @@ export interface Kept {
   readonly cid: string;
   readonly name: string;
   readonly size: number;
+  /** False when the node kept the file locally only (e.g. the vault presence blob exceeded the rendezvous cap). */
+  readonly inVault: boolean;
 }
 
 export interface FileInfo {
@@ -254,8 +256,8 @@ export class Files {
     const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
     const mime = opts.mime ?? (typeof content === 'string' ? 'text/plain' : 'application/octet-stream');
     const q = `name=${encodeURIComponent(name)}&mime=${encodeURIComponent(mime)}${opts.policy ? `&policy=${opts.policy}` : ''}`;
-    const r = await (await this.gd.call('POST', `/v1/add?${q}`, undefined, bytes)).json() as { cap: string; cid: string; size: number };
-    return { cap: r.cap, cid: r.cid, name, size: r.size };
+    const r = await (await this.gd.call('POST', `/v1/add?${q}`, undefined, bytes)).json() as { cap: string; cid: string; size: number; inVault?: boolean };
+    return { cap: r.cap, cid: r.cid, name, size: r.size, inVault: r.inVault === true };
   }
 
   /** The bytes of a file, by capability, with the MIME type the manifest records. */
