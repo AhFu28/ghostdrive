@@ -443,8 +443,11 @@ export class ShardKeeper {
    * storage on chain but keeps failing reads (retrievalProber.ts). The old deal runs to its end unslashed — the chain
    * has no evidence against it — and the old provider is not picked again for this shard.
    */
-  retire(set: ShardSet, index: number): boolean {
+  retire(set: ShardSet, index: number, provider?: string): boolean {
     const shard = set.deals.find((d) => d.index === index);
+    // A probe that failed against the old provider must not retire the new
+    // provider's deal if the shard was replaced while the probe ran.
+    if (provider !== undefined && shard && shard.provider.address.toLowerCase() !== provider.toLowerCase()) return false;
     if (!shard || shard.dealId === null || set.paused) return false;
     this.retiring.set(shard, shard.dealId);
     return true;
