@@ -169,9 +169,9 @@ function regionText(b: `0x${string}`): string {
 
 /** Every listed provider in the registry. */
 export async function readListings(client: PublicClient, registry: Address, pageSize = 200n): Promise<ProviderListing[]> {
-  const out: ProviderListing[] = [];
+  const out: ProviderListing[] = []; /* Pin every page to one chain snapshot: ProviderRegistry removes an exiting provider by swap-and-pop, so paging the live list can skip the provider swapped into an already-read slot. */ const blockNumber = await client.getBlockNumber();
   for (let offset = 0n; ; offset += pageSize) {
-    const [addrs, info] = await client.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'listedPage', args: [offset, pageSize] });
+    const [addrs, info] = await client.readContract({ address: registry, abi: REGISTRY_ABI, functionName: 'listedPage', args: [offset, pageSize], blockNumber });
     addrs.forEach((address, i) => {
       const p = info[i]!;
       out.push({ address, endpoint: p.endpoint, stake: p.stake, pricePerGiBEpoch: p.pricePerGiBEpoch, capacityGiB: p.capacityGiB, region: regionText(p.region) });
