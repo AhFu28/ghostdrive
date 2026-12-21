@@ -22,7 +22,7 @@ import { basename, join } from 'node:path';
 import { leaveRetryMark, retryProblem, takeRetryMark } from './retryMark.js';
 import { DEFAULT_REPO, initRepo, openRepo, publicAnnounce, replaceVaultRoot, setConfig, type Repo } from './repo.js';
 import { GhostNode } from './host.js';
-import { createApiServer } from './api.js';
+import { createApiServer } from './api.js'; import { assertGetOutputAvailable, writeGetOutput } from './getOut.js';
 import { KeyRing, PUBLIC_RELAYS, aliasError, localNodeTarget, nodeBindHost, normalizeAlias, proveLoopbackNode, sealMessage } from '@ghostdrive/protocol';
 import { BackupMirror } from './backup.js';
 import { RendezvousClient, decodeBlob } from '@ghostdrive/swarm';
@@ -507,13 +507,12 @@ program.command('add <file>').description('encrypt and store a file (any size; a
   });
 
 program.command('get <cap>').description('fetch, verify and decrypt a file')
-  .option('-o, --out <path>', 'output path (default: original name)')
-  .action(async (cap: string, o: { out?: string }) => {
+  .option('-o, --out <path>', 'output path (default: original name)').option('--force', 'overwrite the output file if it already exists')
+  .action(async (cap: string, o: { out?: string; force?: boolean }) => {
     const repo = await openRepo(repoPath());
     const stat = (await (await api(repo, 'POST', '/v1/stat', { cap })).json()) as { name: string };
-    const bytes = new Uint8Array(await (await api(repo, 'POST', '/v1/cat', { cap })).arrayBuffer());
-    const out = o.out ?? basename(stat.name);
-    await writeFile(out, bytes);
+    const out = o.out ?? basename(stat.name); await assertGetOutputAvailable(out, o.force); const bytes = new Uint8Array(await (await api(repo, 'POST', '/v1/cat', { cap })).arrayBuffer());
+    await writeGetOutput(out, bytes, o.force);
     print(`${out} (${bytes.length} bytes, verified)`);
   });
 
