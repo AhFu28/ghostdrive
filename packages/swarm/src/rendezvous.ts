@@ -95,7 +95,10 @@ export class RendezvousClient {
       const lp = lpStream(stream, { maxDataLength: MAX_RENDEZVOUS_FRAME });
       const req: RendezvousRequest = {
         v: 1, key, want: true,
-        ...(register ? { register: { blob: base64urlEncode(register.blob), addrs: register.addrs.slice(0, MAX_ADDRS) } } : {}),
+        // an oversized blob or address would fail the server's validation for the whole request, lookup included: ask without registering, and drop long addresses
+        ...(register && register.blob.length <= MAX_BLOB_BYTES
+          ? { register: { blob: base64urlEncode(register.blob), addrs: register.addrs.filter((a) => a.length < 512).slice(0, MAX_ADDRS) } }
+          : {}),
       };
       await lp.write(te.encode(JSON.stringify(req)), { signal });
       const reply: unknown = JSON.parse(td.decode((await lp.read({ signal })).subarray()));
