@@ -35,7 +35,7 @@ describe('RendezvousClient.ask', () => {
       addrs: ['/ip4/127.0.0.1/tcp/4100'],
     });
     expect(peers).toEqual([{ id: 'peer1', blob: 'aGk', addrs: [] }]);
-    expect(sentRequest()).toEqual({ want: 'key', id: 'me' });
+    expect(sentRequest()).toEqual({ v: 1, key: 'key', want: true });
   });
 
   it('drops over-long addresses and keeps the rest of the registration', async () => {
