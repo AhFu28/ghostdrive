@@ -77,7 +77,7 @@ export class AiUpstream {
     if (this.resolved) return this.resolved;
     const names = await this.installed().catch(() => [] as string[]);
     const m = fitModel(names, this.memoryGB);
-    if (names.length) this.resolved = m;
+    if (names.includes(m)) this.resolved = m;
     return m;
   }
 
