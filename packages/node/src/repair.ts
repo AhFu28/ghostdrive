@@ -290,7 +290,7 @@ export async function acceptTicket(repoPath: string, x: unknown, delegate: strin
     if (old && old.ticket.body.issuedAt >= t.body.issuedAt) return { accepted: true };
     // A budget lives in one vault. A "newer" ticket for it naming another vault is forged (any Ghost ID can sign one):
     // its vault could report the budget exited and stop this delegate's real repair.
-    if (old && lower(old.ticket.body.vault) !== lower(t.body.vault)) return { accepted: false, reason: 'a ticket for this budget already names another vault' };
+    if (old && lower(old.ticket.body.vault) !== lower(t.body.vault) && old.ticket.body.expiresAt * 1000 > Date.now()) return { accepted: false, reason: 'a ticket for this budget already names another vault' };
     await writeTickets(repoPath, [...held.filter((h) => h !== old), { ticket: t, current: old?.current ?? {} }]);
     return { accepted: true };
   });
