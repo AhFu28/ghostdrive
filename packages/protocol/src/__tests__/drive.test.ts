@@ -279,12 +279,12 @@ describe('selfAudit corrupt block', () => {
     corrupt[0] = corrupt[0]! ^ 0xff;
     const bad = new MemoryBlockstore();
     await bad.put(cid, corrupt);
-    const badAudit = await selfAudit(bad, 10, () => 0);
+    const badAudit = await selfAudit(bad, 10);
     expect(badAudit.failed).toEqual([cid]);
     expect(badAudit.ok).toBe(0);
     const intact = new MemoryBlockstore();
     await intact.put(cid, good);
-    const goodAudit = await selfAudit(intact, 10, () => 0);
+    const goodAudit = await selfAudit(intact, 10);
     expect(goodAudit.failed).toEqual([]);
     expect(goodAudit.ok).toBe(1);
   });
