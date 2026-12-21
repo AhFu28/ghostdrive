@@ -256,12 +256,12 @@ export function createApiServer(node: GhostNode, token: string, options: ApiOpti
               return send(res, 200, { offset });
             }
             if (id && complete && req.method === 'POST') {
-              const { meta, result, fresh } = await uploads.complete(id, node.drive);
+              const { meta, result } = await uploads.complete(id, node.drive);
               // inVault: whether the file also joined the vault's file list (this node is a backup device) or stays here
-              const listed = fresh ? await node.addFile({
+              const listed = !result.listed ? await node.addFile({
                 cid: result.cid, capString: result.cap, name: meta.name, mime: meta.mime, size: meta.size,
                 chunks: result.stats.chunks, created: Date.now(),
-              }) : { inVault: node.vaultDocs !== null };
+              }) : { inVault: true }; if (listed.inVault && !result.listed) await uploads.markListed(id);
               return send(res, 200, { cap: result.cap, cid: result.cid, size: meta.size, ...result.stats, ...listed });
             }
             if (id && !complete && req.method === 'DELETE') {
