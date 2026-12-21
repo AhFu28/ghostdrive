@@ -17,6 +17,7 @@ import type { VaultKV } from '@ghostdrive/protocol';
 import { aiConfigSchema } from './ai.js';
 import { configSchemaVersion, configShapesRegistered } from './extensions.js';
 import { hasSecret, readSecret, writeSecret, type StoreKind } from './secretStore.js';
+import { withFileLock } from './fileLock.js';
 
 export const DEFAULT_REPO = process.env.GHOSTDRIVE_REPO ?? join(homedir(), '.ghostdrive');
 
@@ -192,11 +193,15 @@ export async function openRepo(path: string = DEFAULT_REPO): Promise<Repo> {
 /** Updates config.json, keeping every other setting. */
 export async function setConfig(path: string, patch: Partial<NodeConfig>): Promise<NodeConfig> {
   if (!isInitialized(path)) throw new Error(`no repository at ${path} — run \`ghostdrive init\``);
-  const current = parseConfig(JSON.parse(await readFile(join(path, 'config.json'), 'utf8')) as unknown);
-  const next = parseConfig({ ...current, ...patch });
-  if (next.storageOnly && next.backup) throw new Error('a storage-only node does not keep a backup of your vault');
-  await writeConfig(path, next);
-  return next;
+  // Serialized in-process and across processes, reading inside the lock:
+  // concurrent updates to different settings must not overwrite each other.
+  return withFileLock(join(path, 'config.lock'), async () => {
+    const current = parseConfig(JSON.parse(await readFile(join(path, 'config.json'), 'utf8')) as unknown);
+    const next = parseConfig({ ...current, ...patch });
+    if (next.storageOnly && next.backup) throw new Error('a storage-only node does not keep a backup of your vault');
+    await writeConfig(path, next);
+    return next;
+  }, { label: 'config' });
 }
 
 /** Vault index stored as one sealed JSON file per entry. */
