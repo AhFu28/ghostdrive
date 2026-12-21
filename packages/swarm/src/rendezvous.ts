@@ -82,7 +82,7 @@ export class RendezvousClient {
   }
 
   async ask(server: PeerId, key: string, register: { blob: Uint8Array; addrs: readonly string[] } | null, timeoutMs = 10_000): Promise<RendezvousEntry[]> {
-    const signal = AbortSignal.timeout(timeoutMs);
+    const signal = AbortSignal.timeout(timeoutMs); const bounded = <T>(p: Promise<T>): Promise<T> => Promise.race([p, new Promise<never>((_, reject) => { if (signal.aborted) reject(signal.reason); else signal.addEventListener('abort', () => reject(signal.reason), { once: true }); })]);
     let stream: Stream | undefined;
     try {
       stream = await openStream(this.node, server, RENDEZVOUS_PROTOCOL, { signal });
@@ -99,7 +99,7 @@ export class RendezvousClient {
       };
       await lp.write(te.encode(JSON.stringify(req)), { signal });
       const reply: unknown = JSON.parse(td.decode((await lp.read({ signal })).subarray()));
-      await stream.close().catch(() => undefined);
+      await bounded(stream.close()).catch(() => undefined);
       if (!isReply(reply)) return [];
       this.servers.add(server.toString());
       const me = this.node.peerId.toString();
@@ -109,7 +109,7 @@ export class RendezvousClient {
       for (const p of out) {
         try {
           const addrs = p.addrs.map((a) => multiaddr(a));
-          if (addrs.length) await this.node.peerStore.merge(peerIdFromString(p.id), { multiaddrs: addrs });
+          if (addrs.length) await bounded(this.node.peerStore.merge(peerIdFromString(p.id), { multiaddrs: addrs }));
         } catch { /* a bad address from a peer is ignored */ }
       }
       return out;
