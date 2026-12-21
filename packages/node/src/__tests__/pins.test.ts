@@ -217,3 +217,15 @@ describe('rehearsal overrides apply on test chains only', () => {
     expect(testEpochSeconds(mainnet, { GHOSTDRIVE_TEST_EPOCH_SECONDS: '600' })).toBeUndefined();
   });
 });
+
+describe('re-pin after unpin', () => {
+  it('resumes the paused set instead of reporting already and staying paused', async () => {
+    const { dir, store, cap } = await setup({ hot: HOT });
+    const made = await createPin(dir, store, { cap, tier: 'hot', months: 1, name: 'x' });
+    await unpin(dir, made.id);
+    expect((await readOwnerConfig(dir))!.sets[0]!.paused).toBe(true);
+    const again = await createPin(dir, store, { cap, tier: 'hot', months: 1, name: 'x' });
+    expect(again).toMatchObject({ id: made.id, already: true, resumed: true });
+    expect((await readOwnerConfig(dir))!.sets[0]!.paused).toBeUndefined();
+  }, 30_000);
+});
