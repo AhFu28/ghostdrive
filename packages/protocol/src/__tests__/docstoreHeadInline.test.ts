@@ -27,10 +27,10 @@ describe('DocStore.head inline window', () => {
     const big = await device.save(doc);
     const head = await device.head();
     expect(head).not.toBeNull();
-    const inlined = head!.inline.map((b) => b.cid);
+    const inlined = Object.keys(head!.inline);
     expect(inlined).not.toContain(big.cid);
     expect(inlined).toContain(small.cid);
-    const total = head!.inline.reduce((sum, b) => sum + b.bytes.length, 0);
+    const total = Object.values(head!.inline).reduce((sum, b64) => sum + atob(b64).length, 0);
     expect(total).toBeLessThanOrEqual(16 * 1024);
   });
 });
