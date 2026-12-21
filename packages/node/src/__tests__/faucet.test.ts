@@ -68,7 +68,7 @@ async function relay(o: Partial<{ id: number; balance: bigint; relayerEth: bigin
   return { r, fake, dir, tick: (ms: number) => { now += ms; }, now: () => now };
 }
 
-describe('the one-click faucet relay', () => {
+describe('the one-click faucet relay', () => { it('reports a landed drip sent and still tops up gas when the claim log cannot be saved', async () => { const { r, fake } = await relay(); (r as unknown as { persist: () => Promise<void> }).persist = async () => { throw new Error('disk full'); }; const anna = await person(1, T0); const res = await r.claim(anna.body, '203.0.113.1'); expect(res.status).toBe('sent'); expect(fake.sent).toEqual([{ kind: 'drip', to: anna.wallet }, { kind: 'eth', to: anna.wallet }]); const again = await r.claim(anna.body, '203.0.113.1'); expect(again.status).not.toBe('sent'); expect(fake.sent).toHaveLength(2); });
   // the status said viem's own error text (it carries the RPC URL, a key in it when the RPC has one),
   // and every unauthenticated GET cost three chain reads
   it('says the chain could not be read without its error text, and reads it at most every few seconds', async () => {
