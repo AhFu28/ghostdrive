@@ -29,6 +29,8 @@ const MAX_FRAME = MAX_BLOCK_BYTES + 16;
 const MAX_WANT_FRAME = MAX_WANT * 80;
 /** Blocks read ahead of the one being written, per want-list stream. */
 const SERVE_AHEAD = 4;
+/** How long a want-list refusal is remembered before the peer is probed again. */
+const LEGACY_REPROBE_MS = 60 * 60 * 1000;
 
 export enum BlockStatus { Found = 0, NotFound = 1, RateLimited = 2 }
 
@@ -105,7 +107,7 @@ export class BlockExchange {
   /** Peers whose last request broke in transport (see takeTransportFailure). */
   private readonly transportFailed = new Set<string>();
   /** Peers that refused the want-list protocol; they are asked one block per stream. */
-  private readonly legacy = new Set<string>();
+  private readonly legacy = new Map<string, number>();
   /** Blocks per peer that failed verification since the caller last asked (see takeRejected). */
   private readonly lied = new Map<string, number>();
   /**
@@ -222,14 +224,16 @@ export class BlockExchange {
     if (cids.length === 0 || options.signal?.aborted) return out;
     const key = peer.toString();
     const order = shuffled(cids);
-    if (!this.legacy.has(key)) {
+    const refusedAt = this.legacy.get(key);
+    if (refusedAt === undefined || Date.now() - refusedAt >= LEGACY_REPROBE_MS) {
       const got = await this.wantList(peer, order.slice(0, MAX_WANT), timeoutMs, options);
       if (got !== 'unsupported') {
+        this.legacy.delete(key);
         for (const [cid, block] of got) out.set(cid, block);
         if (order.length > MAX_WANT) for (const [cid, block] of await this.fetchManyFrom(peer, order.slice(MAX_WANT), timeoutMs, options)) out.set(cid, block);
         return out;
       }
-      this.legacy.add(key);
+      this.legacy.set(key, Date.now());
     }
     await Promise.all(order.map(async (cid) => {
       const block = await this.fetchOne(peer, cid, timeoutMs, options);
