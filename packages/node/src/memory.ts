@@ -16,6 +16,7 @@ export const CHAT_DOC = 'chat:v1';
 export const FILES_DOC_ID = 'files:v1';
 const SNAPSHOT_PURPOSE = 'memory-index/v1';
 const EMBED_BATCH = 16;
+const fileFingerprint = (f: VaultEntry, groupId = '') => JSON.stringify([f.cid, f.name, f.mime, groupId]);
 /** Files the node reads for passages: text only (PDF and DOCX extraction stays in the client for now). */
 const TEXT_MIME = /^(text\/|application\/(json|xml|x-yaml|yaml|csv|x-ndjson))/i;
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|yml|yaml|log|html?)$/i;
