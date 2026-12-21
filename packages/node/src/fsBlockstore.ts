@@ -19,7 +19,7 @@ export class FsBlockstore implements Blockstore {
 
   async put(cid: string, bytes: Uint8Array): Promise<void> {
     const file = this.path(cid);
-    if (await this.has(cid)) return;
+    const existing = await this.get(cid); if (existing && existing.length === bytes.length && existing.every((b, i) => b === bytes[i])) return;
     const dir = join(file, '..');
     await mkdir(dir, { recursive: true });
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
