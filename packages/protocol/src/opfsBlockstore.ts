@@ -7,7 +7,7 @@
  * block under a real CID. Wrap it in `VerifyingBlockstore` like any other local store.
  */
 
-import { cidOf, parseCID } from './cid.js';
+import { cidOf, parseCID, verifyBlock } from './cid.js';
 import type { Blockstore } from './blockstore.js';
 
 /** The slice of the File System Access API this store uses. Lets tests pass an in-memory shim. */
@@ -109,14 +109,14 @@ export class OpfsBlockstore implements Blockstore {
     const handle = await this.file(cid, false);
     if (!handle) return undefined;
     const file = await handle.getFile();
-    if (file.size === 0) return undefined; // created but never committed
+    if (file.size === 0) return (await verifyBlock(new Uint8Array(), cid)) ? new Uint8Array() : undefined; // created but never committed
     return new Uint8Array(await file.arrayBuffer());
   }
 
   async has(cid: string): Promise<boolean> {
     const handle = await this.file(cid, false);
     if (!handle) return false;
-    return (await handle.getFile()).size > 0;
+    return (await handle.getFile()).size > 0 || verifyBlock(new Uint8Array(), cid);
   }
 
   async delete(cid: string): Promise<void> {
