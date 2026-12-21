@@ -242,14 +242,28 @@ export async function verifyFile(store: Blockstore, cap: ReadCap | string): Prom
     for (const l of manifest.lists ?? []) if (!(await store.has(l.cid))) missing.push(l.cid);
     return { ok: false, manifestPresent: true, missing, corrupt: missing.length ? [] : ['chunk-list'] };
   }
-  await mapLimit(refs, 6, async (ref) => {
+  // A repeated chunk (convergent encryption of repeated plaintext) is one
+  // block: check and report each unique cid+size once, in first-seen order.
+  const seen = new Set<string>();
+  const unique = refs.filter((ref) => {
+    const key = ref.cid + ':' + ref.size;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const status = await mapLimit(unique, 6, async (ref): Promise<'missing' | 'corrupt' | undefined> => {
     try {
       const block = await store.get(ref.cid);
-      if (block === undefined) missing.push(ref.cid);
-      else if (block.length !== ref.size) corrupt.push(ref.cid);
+      if (block === undefined) return 'missing';
+      if (block.length !== ref.size) return 'corrupt';
+      return undefined;
     } catch {
-      corrupt.push(ref.cid);
+      return 'corrupt';
     }
+  });
+  unique.forEach((ref, i) => {
+    if (status[i] === 'missing') missing.push(ref.cid);
+    else if (status[i] === 'corrupt') corrupt.push(ref.cid);
   });
   return { ok: missing.length === 0 && corrupt.length === 0, manifestPresent: true, missing, corrupt };
 }
