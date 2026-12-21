@@ -139,7 +139,7 @@ export async function readFile(store: Blockstore, cap: ReadCap | string, options
   const manifest = decodeManifest(await cipher.decryptManifest(manifestBlock));
   const { refs } = await resolveChunks(store, cipher, manifest);
 
-  const parts = await mapLimit(refs, options.concurrency ?? 32, async (ref) => {
+  const parts = await mapLimit(refs, boundedLimit(options.concurrency, 32), async (ref) => {
     const block = await store.get(ref.cid);
     if (block === undefined) throw new DriveError(`chunk block ${ref.cid} not found`);
     return ref.k ? (await ContentCipher.fromKey(base64urlDecode(ref.k))).decryptChunk(block) : cipher.decryptChunk(block);
