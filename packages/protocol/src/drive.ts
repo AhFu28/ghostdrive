@@ -317,6 +317,10 @@ export class Drive {
 
     let bytesStored = 0;
     let bytesDeduped = 0;
+    // A chunk repeated inside one file (convergent) encrypts to the same CID:
+    // workers racing has/put would each store it. Share one in-flight
+    // has/put per CID; the rest count as deduped.
+    const inFlight = new Map<string, Promise<void>>();
 
     const refs = await mapLimitStream(pieces, options.concurrency ?? 8, async (piece): Promise<ChunkRef> => {
       // Convergent: each chunk under its own content-derived key, so chunks shared by versions deduplicate.
@@ -325,11 +329,25 @@ export class Drive {
       // Padded to a size class: holders of the block see its class, not the chunk's exact length.
       const block = await (chunkKey ? await ContentCipher.fromKey(chunkKey) : cipher).encryptChunkPadded(piece, MAX_PLAINTEXT_CHUNK);
       const cid = await cidOf(block);
-      if (await this.store.has(cid)) {
+      const pending = inFlight.get(cid);
+      if (pending) {
+        await pending;
         bytesDeduped += block.length;
       } else {
-        await this.store.put(cid, block);
-        bytesStored += block.length;
+        const storing = (async () => {
+          if (await this.store.has(cid)) {
+            bytesDeduped += block.length;
+          } else {
+            await this.store.put(cid, block);
+            bytesStored += block.length;
+          }
+        })();
+        inFlight.set(cid, storing);
+        try {
+          await storing;
+        } finally {
+          if (inFlight.get(cid) === storing) inFlight.delete(cid);
+        }
       }
       onPiece(piece.length);
       return chunkKey ? { cid, size: block.length, k: base64urlEncode(chunkKey) } : { cid, size: block.length };
