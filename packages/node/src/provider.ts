@@ -52,7 +52,7 @@ export const STORAGE_ESCROW_ABI = [
   },
 ] as const;
 
-const STATUS_ACTIVE = 1;
+const STATUS_ACTIVE = 1;const STATUS_FAILED = 2; // Failed, Closed and Cancelled are terminal
 
 /**
  * A deal this node serves. Either a whole file (`cap`: only its manifest is decrypted, to list the blocks), or one
@@ -148,7 +148,7 @@ export class ProviderService {
   get local(): Blockstore { return this.opts.local; }
 
   /** Serve another deal from the next tick on. Replaces a deal with the same id. */
-  addDeal(deal: ProviderDeal): void {
+  private forgetDeal(dealId: bigint): void { const i = this.deals.findIndex((d) => d.dealId === dealId); if (i >= 0) this.deals.splice(i, 1); this.trees.delete(dealId); this.rebuilders.delete(dealId); this.fetching.delete(dealId); this.proofCosts.delete(dealId); } addDeal(deal: ProviderDeal): void {
     const i = this.deals.findIndex((d) => d.dealId === deal.dealId);
     if (i >= 0) this.deals[i] = deal; else this.deals.push(deal);
     this.trees.delete(deal.dealId);
@@ -279,7 +279,7 @@ export class ProviderService {
     const { publicClient, walletClient, escrow } = this.opts;
     const d = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'deals', args: [deal.dealId] });
     const [, provider, token, root, segmentCount, epochs, epochBlocks, startBlock, , , , , , status, challenges] = d;
-    if (status !== STATUS_ACTIVE || provider.toLowerCase() !== walletClient.account.address.toLowerCase()) { this.proofCosts.delete(deal.dealId); return; }
+    if (status >= STATUS_FAILED) { await this.withdraw(token); this.forgetDeal(deal.dealId); return; } if (status !== STATUS_ACTIVE || provider.toLowerCase() !== walletClient.account.address.toLowerCase()) { this.proofCosts.delete(deal.dealId); return; }
 
     const blocks = await this.repair(deal);
     let tree = this.trees.get(deal.dealId);
