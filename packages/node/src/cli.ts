@@ -29,7 +29,7 @@ import { RendezvousClient, decodeBlob } from '@ghostdrive/swarm';
 import { loadProductEntry } from './entryLoader.js';
 import { apiOptionsFor, applyCliPoints, cliPoint, memoryExtraSourcesOf, memoryGroupsOf, runDaemonHooks, type CliContext, type DaemonStop } from './extensions.js';
 import type { ErasureLayout } from '@ghostdrive/protocol';
-import { AiUpstream } from './ai.js';
+import { bridgeMcp } from './mcpBridge.js'; import { AiUpstream } from './ai.js';
 
 const program = new Command();
 program.name('ghostdrive').description('Ghostdrive node — encrypted, peer-to-peer, IPFS-compatible storage · ghostdrive.com · DRIVE 369 DAO').version('0.1.0')
@@ -1559,10 +1559,10 @@ program.command('mcp').description('serve this node to an agent over the Model C
     };
     const remote = new StreamableHTTPClientTransport(new URL(`${base}/v1/mcp`), { fetch: provingFetch, requestInit: { headers: { authorization: `Bearer ${agentToken(repo.apiToken)}` } } });
     const local = new StdioServerTransport();
-    local.onmessage = (m) => { void remote.send(m).catch((err: unknown) => console.error(`ghostdrive mcp: ${err instanceof Error ? err.message : String(err)}`)); };
-    remote.onmessage = (m) => { void local.send(m); };
-    remote.onerror = (err) => console.error(`ghostdrive mcp: ${err.message}`);
-    local.onclose = () => { void remote.close(); };
+    bridgeMcp(local, remote);
+    
+    
+    
     await remote.start();
     await local.start();
     // stdout is the protocol channel; say hello on stderr only.
