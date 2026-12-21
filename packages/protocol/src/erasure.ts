@@ -266,8 +266,8 @@ export function shardBlocks(layout: ErasureLayout, index: number): string[] {
  * the stripe is decoded, every rebuilt block is checked against its CID, and the result is written back to `inner`.
  */
 export class ErasureBlockstore implements Blockstore {
-  private readonly stripeOf = new Map<string, { stripe: Stripe; k: number }>();
-  private readonly inflight = new Map<string, Promise<Map<string, Uint8Array>>>();
+  private readonly stripeOf = new Map<string, { stripe: Stripe; k: number }[]>();
+  private readonly inflight = new Map<Stripe, Promise<Map<string, Uint8Array>>>();
   repaired = 0;
 
   constructor(private readonly inner: Blockstore, layouts: readonly ErasureLayout[] = []) {
@@ -278,16 +278,16 @@ export class ErasureBlockstore implements Blockstore {
     if (layout.v !== 1) throw new RangeError(`unsupported erasure layout v${String(layout.v)}`);
     checkParams(layout.k, layout.m);
     for (const stripe of layout.stripes) {
-      for (const cid of [...stripe.data, ...stripe.parity]) this.stripeOf.set(cid, { stripe, k: layout.k });
+      for (const cid of [...stripe.data, ...stripe.parity]) { const list = this.stripeOf.get(cid) ?? []; if (!list.some((e) => e.stripe === stripe)) list.push({ stripe, k: layout.k }); this.stripeOf.set(cid, list); }
     }
   }
 
   async get(cid: string): Promise<Uint8Array | undefined> {
     const hit = await this.inner.get(cid);
     if (hit) return hit;
-    const entry = this.stripeOf.get(cid);
-    if (!entry) return undefined;
-    const key = entry.stripe.data[0] ?? cid;
+    const entries = this.stripeOf.get(cid);
+    if (!entries) return undefined;
+    for (const entry of entries) { const key = entry.stripe;
     let job = this.inflight.get(key);
     if (!job) {
       job = (async () => {
@@ -300,13 +300,13 @@ export class ErasureBlockstore implements Blockstore {
       this.inflight.set(key, job);
     }
     try {
-      return (await job).get(cid);
+      const block = (await job).get(cid); if (block) return block;
     } catch {
-      return undefined; // fewer than k shards reachable: the block is lost for now
+      // fewer than k shards reachable in this stripe: try the next stripe holding the block
     }
   }
 
-  put(cid: string, bytes: Uint8Array): Promise<void> { return this.inner.put(cid, bytes); }
+  return undefined; } put(cid: string, bytes: Uint8Array): Promise<void> { return this.inner.put(cid, bytes); }
   has(cid: string): Promise<boolean> { return this.inner.has(cid); }
   delete(cid: string): Promise<void> { return this.inner.delete(cid); }
   keys(): AsyncIterable<string> { return this.inner.keys(); }
