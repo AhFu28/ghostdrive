@@ -205,3 +205,16 @@ describe('@ghostdrive/sdk', () => {
     expect(keywordScore('lease end', 'nothing here')).toBe(0);
   });
 });
+
+describe('remember inVault', () => {
+  it('surfaces a local-only keep instead of hiding it', async () => {
+    const fake = new Ghostdrive({
+      url: 'http://node.test',
+      token: TOKEN,
+      keys: await KeyRing.fromRootMaterial(vaultRoot),
+      fetch: (async () => new Response(JSON.stringify({ cap: 'cap', cid: 'cid', size: 3, inVault: false }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch,
+    });
+    const kept = await fake.remember('local only', { prove: false });
+    expect(kept.inVault).toBe(false);
+  });
+});
