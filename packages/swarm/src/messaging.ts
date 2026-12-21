@@ -198,11 +198,11 @@ export class Messenger {
 
   /** Finds who receives for the addressee and hands the envelope to the first that takes it. */
   async deliver(env: Envelope): Promise<DeliveryResult> {
-    let last: DeliveryResult = { ok: false, reason: 'unreachable', detail: 'nobody is receiving for this Ghost ID right now' };
+    let full: DeliveryResult | undefined; let last: DeliveryResult = { ok: false, reason: 'unreachable', detail: 'nobody is receiving for this Ghost ID right now' };
     for (const peer of await this.providers(env.to)) {
       last = await this.deliverTo(peer, env);
-      if (last.ok || last.reason === 'refused') return last;
+      if (last.ok || last.reason === 'refused') return last; if (!last.ok && last.reason === 'full' && !full) full = last;
     }
-    return last;
+    return full ?? last;
   }
 }
