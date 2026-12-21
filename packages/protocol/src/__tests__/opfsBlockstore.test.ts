@@ -40,8 +40,8 @@ describe('OpfsBlockstore', () => {
   });
 });
 
-describe('migrateBlocks', () => {
-  it('copies verified blocks, skips corrupt ones and deletes nothing from the source', async () => {
+describe('empty block', () => { it('keeps it, not a placeholder', async () => { const store = await OpfsBlockstore.open(new MemDir()); const cid = await cidOf(new Uint8Array()); await store.put(cid, new Uint8Array()); expect(await store.has(cid)).toBe(true); expect(await store.get(cid)).toEqual(new Uint8Array()); const other = await cidOf(new Uint8Array([1])); await store.put(other, new Uint8Array()); expect(await store.has(other)).toBe(false); expect(await store.get(other)).toBeUndefined(); const mem = new MemoryBlockstore(); await mem.put(cid, new Uint8Array()); const dst = await OpfsBlockstore.open(new MemDir()); expect((await migrateBlocks(mem, dst)).copied).toBe(1); expect(await dst.has(cid)).toBe(true); }); }); describe('migrateBlocks', () => {
+  describe('migrateBlocks', () => { it('copies verified blocks, skips corrupt ones and deletes nothing from the source', async () => {
     const from = new MemoryBlockstore();
     const a = await block(3); const c = await block(4); const bad = await block(5);
     await from.put(a.cid, a.b); await from.put(c.cid, c.b);
