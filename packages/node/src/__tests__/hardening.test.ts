@@ -147,3 +147,20 @@ describe('redialBootstrap', () => {
     expect(NODE_CONNECTION_LIMITS.reconnectRetryInterval).toBeGreaterThanOrEqual(2_000);
   });
 });
+
+describe('keepAlive bad bootstrap addresses', () => {
+  it('skips a malformed address and still tags the rest', async () => {
+    const id = '12D3KooWRBGumkWJ6AkHZKQ2RpNob6uakHfR9r5eP4PTBuwadUgN';
+    const merge = vi.fn(async () => {});
+    const node = { peerStore: { merge } } as never;
+    const n = await keepAlive(node, [
+      'not-a-multiaddr',
+      '/ip4/203.0.113.7/tcp/4001',
+      `/ip4/203.0.113.7/tcp/4001/p2p/${id}`,
+    ]);
+    expect(n).toBe(1);
+    expect(merge).toHaveBeenCalledTimes(1);
+    expect(merge.mock.calls[0][0].toString()).toBe(id);
+    expect(merge.mock.calls[0][1]).toEqual({ tags: { [KEEP_ALIVE]: { value: 100 } } });
+  });
+});
