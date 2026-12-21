@@ -1347,7 +1347,7 @@ async function maybeStartKeeper(repo: Repo, node: GhostNode): Promise<import('./
 async function startProber(
   repo: Repo, node: GhostNode,
   sets: () => readonly import('./owner.js').StoredSet[],
-  onRepair: (setId: string, index: number) => void,
+  onRepair: (setId: string, index: number, provider: string) => void,
 ): Promise<import('./retrievalProber.js').RetrievalProber | null> {
   if (process.env.GHOSTDRIVE_PROBES === 'off') return null;
   const { RetrievalProber } = await import('./retrievalProber.js');
@@ -1365,7 +1365,7 @@ async function startProber(
     targets: () => sets().filter((s) => !s.paused).flatMap((s) => s.deals.flatMap((d) => (d.provider && d.dealId !== null
       ? [{ setId: s.id, index: d.index, provider: d.provider.address.toLowerCase(), endpoint: d.provider.endpoint, layout: s.layout, ...(d.replica ? { cids: d.replica.cids } : {}) }] : []))),
     conditions: () => ({ onBattery }),
-    onRepair: (setId, index) => onRepair(setId, index),
+    onRepair: (setId, index, provider) => onRepair(setId, index, provider),
     rendezvous: {
       publish: async (key, blob) => {
         let filed = 0;
