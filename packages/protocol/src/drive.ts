@@ -325,7 +325,7 @@ export class Drive {
       // Padded to a size class: holders of the block see its class, not the chunk's exact length.
       const block = await (chunkKey ? await ContentCipher.fromKey(chunkKey) : cipher).encryptChunkPadded(piece, MAX_PLAINTEXT_CHUNK);
       const cid = await cidOf(block);
-      if (await this.store.has(cid)) {
+      if (await this.store.get(cid).then((existing) => existing !== undefined && bytesEqual(existing, block))) {
         bytesDeduped += block.length;
       } else {
         await this.store.put(cid, block);
@@ -339,7 +339,7 @@ export class Drive {
 
     const store = async (block: Uint8Array): Promise<string> => {
       const cid = await cidOf(block);
-      if (await this.store.has(cid)) bytesDeduped += block.length;
+      if (await this.store.get(cid).then((existing) => existing !== undefined && bytesEqual(existing, block))) bytesDeduped += block.length;
       else { await this.store.put(cid, block); bytesStored += block.length; }
       return cid;
     };
