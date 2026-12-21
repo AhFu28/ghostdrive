@@ -335,7 +335,7 @@ export class LocalIndex {
   }
 
   /** Flushes pending changes and frees the database. */
-  async close(): Promise<void> { let gen = -1; while (this.generation !== gen) { gen = this.generation; try { await this.flush(); } catch { break; } if (this.dirty && this.generation === gen) break; } if (this.closed) return; if (false) {
+  async close(): Promise<void> { let gen = -1; while (this.generation !== gen) { gen = this.generation; try { await this.flush(); } catch { break; } if (this.dirty && this.generation === gen) break; } /* close body follows */
     if (this.closed) return;
     await this.flush();
     this.closed = true;
