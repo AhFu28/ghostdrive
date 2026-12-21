@@ -250,7 +250,7 @@ export class FaucetRelay {
       const drip = await this.o.chain.dripFor(wallet, deadline, sig);
       const entry: Logged = { at: this.now(), ghost: g, wallet: w, addr: a };
       this.claims.push(entry);
-      await this.persist();
+      try { await this.persist(); } catch (err) { this.o.log?.(`faucet: claim log could not be saved: ${short(err)}`); }
       let gasTx: Hex | null = null;
       try {
         if ((await this.o.chain.ethBalance(wallet)) < GAS_FLOOR) gasTx = await this.o.chain.sendEth(wallet, GAS_TOP_UP);
