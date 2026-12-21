@@ -183,9 +183,9 @@ export class ProviderService {
   }
 
   /** One pass over all deals. Safe to call concurrently (later calls return immediately). */
-  async tick(): Promise<void> {
+  private readonly pendingWithdraw = new Set<`0x${string}`>(); private async retryWithdraws(): Promise<void> { for (const token of [...this.pendingWithdraw]) { try { await this.withdraw(token); this.pendingWithdraw.delete(token); } catch (err) { this.emit({ kind: 'error', dealId: 0n, detail: err instanceof Error ? err.message : String(err) }); } } } async tick(): Promise<void> {
     if (this.running) return;
-    this.running = true;
+    this.running = true; await this.retryWithdraws();
     try {
       for (const deal of [...this.deals]) {
         try {
@@ -198,6 +198,7 @@ export class ProviderService {
       this.running = false;
     }
   }
+  
 
   /** Present and valid locally, repaired from the swarm if not. Null when no peer has it either. */
   private source(deal: ProviderDeal): { get(cid: string): Promise<Uint8Array | undefined> } {
@@ -322,7 +323,7 @@ export class ProviderService {
       proved = true;
     }
     // The escrow pays by pull (a token cannot block a proof): collect what this epoch earned.
-    if (proved) await this.withdraw(token);
+    if (proved) { try { await this.withdraw(token); this.pendingWithdraw.delete(token); } catch (err) { this.pendingWithdraw.add(token); throw err; } }
   }
 
   /** Withdraws everything the escrow owes this provider in `token`; returns the amount (0 when nothing is owed). */
