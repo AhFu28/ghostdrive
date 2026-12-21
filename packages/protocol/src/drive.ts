@@ -61,6 +61,15 @@ export class DriveError extends Error {
   override readonly name = 'DriveError';
 }
 
+/** Refs per chunk-list block: clamped to the manifest cap, but a value that is not a positive integer is refused before any chunk is stored. */
+function refsPerBlock(options: PutOptions): number {
+  const perBlock = Math.min(options.maxRefsPerBlock ?? MAX_REFS_PER_BLOCK, MAX_REFS_PER_BLOCK);
+  if (!Number.isInteger(perBlock) || perBlock < 1) {
+    throw new DriveError('maxRefsPerBlock must be a positive integer');
+  }
+  return perBlock;
+}
+
 /**
  * At most `limit` calls in flight, results by index. `order` is the order the items are started in (default: as
  * given); readFile passes a random permutation so the sources of a file never see its blocks asked in sequence.
@@ -258,6 +267,7 @@ export class Drive {
   constructor(readonly store: Blockstore, readonly keys: KeyRing) {}
 
   async putFile(data: Uint8Array, options: PutOptions = {}): Promise<PutResult> {
+    refsPerBlock(options);
     const chunking = options.chunking ?? DEFAULT_CHUNKING;
     const report = options.onProgress ?? (() => undefined);
     report({ phase: 'chunking', done: 0, total: 1 });
@@ -277,6 +287,7 @@ export class Drive {
    * deduplication and capabilities do not depend on how a file was ingested. Progress counts bytes.
    */
   async putStream(open: () => AsyncIterable<Uint8Array>, options: PutOptions = {}): Promise<PutResult> {
+    refsPerBlock(options);
     const chunking = options.chunking ?? DEFAULT_CHUNKING;
     const report = options.onProgress ?? (() => undefined);
     let size = 0;
@@ -306,6 +317,7 @@ export class Drive {
     onPiece: (bytes: number) => void, total: number,
   ): Promise<PutResult> {
     const started = (typeof performance !== 'undefined' ? performance : Date).now();
+    refsPerBlock(options);
     const chunking = options.chunking ?? DEFAULT_CHUNKING;
     // Random per-object keys by default: a public CID then says nothing about plaintext
     // equality. 'convergent' (keyed per owner) is opt-in for vaults that want dedup across their own versions.
@@ -344,7 +356,7 @@ export class Drive {
       return cid;
     };
 
-    const perBlock = Math.min(options.maxRefsPerBlock ?? MAX_REFS_PER_BLOCK, MAX_REFS_PER_BLOCK);
+    const perBlock = refsPerBlock(options);
     let lists: ListRef[] | undefined;
     if (refs.length > perBlock) {
       lists = [];
