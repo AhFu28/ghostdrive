@@ -36,14 +36,14 @@ function setup(close: () => Promise<unknown>, merge: () => Promise<unknown>) {
 describe('RendezvousClient.ask timeout', () => {
   it('returns the reply when stream.close hangs', async () => {
     const client = setup(hang, async () => undefined);
-    const peers = await client.ask(peerId, 'key', undefined, 50);
+    const peers = await client.ask(peerId, 'key', null, 50);
     expect(peers).toHaveLength(1);
     expect(peers[0]?.id).toBe(peerId);
   });
 
   it('returns the reply when peerStore.merge hangs', async () => {
     const client = setup(async () => undefined, hang);
-    const peers = await client.ask(peerId, 'key', undefined, 50);
+    const peers = await client.ask(peerId, 'key', null, 50);
     expect(peers).toHaveLength(1);
     expect(peers[0]?.id).toBe(peerId);
   });
