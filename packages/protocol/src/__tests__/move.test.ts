@@ -50,7 +50,7 @@ describe('succession', () => {
   });
 });
 
-describe('moveVault', () => {
+describe('moveVault', () => { it('refuses the same words before writing the copying marker', async () => { const { kv, from, docs, oldDocs } = await setup(); await expect(moveVault({ from, to: from, kv, docs: { from: oldDocs, to: docs(from), ids: IDS } })).rejects.toThrow(MoveError); expect(moveStatus(await docs(from).get<MoveDoc>(MOVE_DOC))).toEqual({ kind: 'normal' }); });
   it('re-seals documents and files under the new words, signs the succession and marks both vaults', async () => {
     const { blocks, kv, from, to, docs, oldDocs } = await setup();
     const report = await moveVault({ from, to, kv, docs: { from: oldDocs, to: docs(to), ids: IDS } });
