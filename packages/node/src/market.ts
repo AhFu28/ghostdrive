@@ -105,6 +105,11 @@ export function selectProviders(
     regions.add(p.region);
     perCohort.set(cohort(p), (perCohort.get(cohort(p)) ?? 0) + 1);
   }
+  // The avoid-only state, for the exact search below if the greedy passes fail.
+  const seedWallets = new Set(wallets);
+  const seedPeers = new Set(peers);
+  const seedSubnets = new Set(subnets);
+  const seedPerCohort = new Map(perCohort);
   // pass rules, strictest first: a cohort not yet used, then a cohort under the cap, then (degrade) any cohort
   const take = (p: ProviderListing, distinctRegion: boolean, cohortLimit: number): boolean => {
     const wallet = p.address.toLowerCase();
@@ -126,6 +131,48 @@ export function selectProviders(
       if (chosen.length >= opts.count) break;
       take(p, distinctRegion, cohortLimit);
     }
+  }
+  if (chosen.length < opts.count && eligible.length <= 4096) {
+    // The greedy passes can paint themselves into a corner: an early pick
+    // blocks two later ones (subnet, cohort) that would have filled the set
+    // together. Backtrack exactly under the same hard rules (distinct
+    // wallet/peer/subnet, cohort cap unless degraded; region is only a
+    // preference the later passes already drop), bounded so a huge thin
+    // market cannot hang selection.
+    const cohortLimit = opts.degrade ? Infinity : cap;
+    const exactWallets = new Set(seedWallets);
+    const exactPeers = new Set(seedPeers);
+    const exactSubnets = new Set(seedSubnets);
+    const exactPerCohort = new Map(seedPerCohort);
+    const picked: ProviderListing[] = [];
+    let budget = 200_000;
+    const search = (start: number): boolean => {
+      if (picked.length >= opts.count) return true;
+      for (let i = start; i < eligible.length; i++) {
+        if (eligible.length - i < opts.count - picked.length) break;
+        if (budget-- <= 0) return false;
+        const p = eligible[i]!;
+        const wallet = p.address.toLowerCase();
+        const peer = peerIdOf(p.endpoint)!;
+        const subnet = opts.allowSameSubnet ? null : subnetOf(p.endpoint);
+        const c = cohort(p);
+        if (exactWallets.has(wallet) || exactPeers.has(peer) || (subnet !== null && exactSubnets.has(subnet))) continue;
+        if ((exactPerCohort.get(c) ?? 0) >= cohortLimit) continue;
+        exactWallets.add(wallet);
+        exactPeers.add(peer);
+        if (subnet !== null) exactSubnets.add(subnet);
+        exactPerCohort.set(c, (exactPerCohort.get(c) ?? 0) + 1);
+        picked.push(p);
+        if (search(i + 1)) return true;
+        picked.pop();
+        exactWallets.delete(wallet);
+        exactPeers.delete(peer);
+        if (subnet !== null) exactSubnets.delete(subnet);
+        exactPerCohort.set(c, exactPerCohort.get(c)! - 1);
+      }
+      return false;
+    };
+    if (search(0)) return picked;
   }
   if (chosen.length < opts.count) throw new NotEnoughProvidersError(opts.count, chosen.length);
   return chosen;
