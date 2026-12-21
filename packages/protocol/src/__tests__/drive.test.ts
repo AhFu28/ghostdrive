@@ -30,6 +30,20 @@ describe('Drive end-to-end', () => {
     expect(order).not.toEqual(chunks);
   });
 
+  it('verifyFile reports a repeated chunk block once, missing or corrupt', async () => {
+    const { drive, inner, store } = await setup();
+    const res = await drive.putFile(new Uint8Array(1_000_000), { name: 'zeros', policy: 'convergent' });
+    const refs = res.manifest.chunks;
+    expect(refs.length).toBeGreaterThan(1);
+    expect(new Set(refs.map((r) => r.cid)).size).toBe(1);
+    const cid = refs[0]!.cid;
+    await inner.delete(cid);
+    expect((await verifyFile(store, res.capString)).missing).toEqual([cid]);
+    await inner.put(cid, new Uint8Array(10));
+    const report = await verifyFile(store, res.capString);
+    expect(report.corrupt).toEqual([cid]);
+    expect(report.missing).toEqual([]);
+  });
   it('randomOrder is a permutation, also past 16,384 items', () => {
     const o = randomOrder(40_000);
     expect(new Set(o).size).toBe(40_000);
