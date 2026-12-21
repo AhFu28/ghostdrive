@@ -115,8 +115,10 @@ describe('drand beacon helpers', () => {
     const blockHash = new Uint8Array(32).fill(7);
     const sig = new Uint8Array(48).fill(9);
     expect(await mixBeacon(blockHash)).toEqual(blockHash);
-    expect(await mixBeacon(blockHash, new Uint8Array(0))).toEqual(blockHash);
+    await expect(mixBeacon(blockHash, new Uint8Array(0))).rejects.toThrow(RangeError);
+    await expect(mixBeacon(blockHash, new Uint8Array(47).fill(9))).rejects.toThrow(RangeError);
     expect(await mixBeacon(blockHash, sig)).toEqual(await sha256(sig));
+    expect((await mixBeacon(blockHash, sig)).length).toBe(32);
     expect(await drandBeacon(sig)).toEqual(await mixBeacon(blockHash, sig));
     await expect(mixBeacon(new Uint8Array(31))).rejects.toThrow(RangeError);
   });
