@@ -25,12 +25,12 @@ export interface FileRecord {
   folder?: string;
 }
 
-export type FilesDoc = Record<string, FileRecord>;
+export type FilesDoc = Record<string, FileRecord>; function isRecord(v: unknown): v is FileRecord { return typeof v === 'object' && v !== null && !Array.isArray(v); }
 
 /** Adds or updates a file inside an Automerge change callback. Only changed fields are written. */
 export function upsertFileRecord(d: FilesDoc, e: VaultEntry, now = Date.now()): void {
   const cur = d[e.cid];
-  if (!cur) {
+  if (!isRecord(cur)) {
     const rec: FileRecord = { cap: e.capString, name: e.name, mime: e.mime, size: e.size, chunks: e.chunks, created: e.created, updated: now };
     if (e.pinned?.length) rec.pinned = [...e.pinned];
     d[e.cid] = rec;
@@ -50,7 +50,7 @@ export function upsertFileRecord(d: FilesDoc, e: VaultEntry, now = Date.now()): 
 
 export function removeFileRecord(d: FilesDoc, cid: string, now = Date.now()): void {
   const cur = d[cid];
-  if (cur && !cur.removed) { cur.removed = true; cur.updated = now; }
+  if (isRecord(cur) && !cur.removed) { cur.removed = true; cur.updated = now; }
 }
 
 export interface FilesView {
