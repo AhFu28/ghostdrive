@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Drive, readFile, verifyFile, blocksOf, randomOrder } from '../drive.js';
 import { KeyRing, randomBytes } from '../crypto.js';
-import { MemoryBlockstore, VerifyingBlockstore, TieredBlockstore, BlockVerificationError } from '../blockstore.js';
+import { type Blockstore, MemoryBlockstore, VerifyingBlockstore, TieredBlockstore, BlockVerificationError } from '../blockstore.js';
 import { formatCap, parseCap } from '../manifest.js';
 import { answerChallenge, createChallenge, selfAudit, verifyProof } from '../proof.js';
 import { VaultIndex, MemoryVaultKV } from '../vault.js';
@@ -28,6 +28,35 @@ describe('Drive end-to-end', () => {
     const order = asked.filter((c) => chunks.includes(c));
     expect([...order].sort()).toEqual([...chunks].sort());
     expect(order).not.toEqual(chunks);
+  });
+
+  it('stores a chunk repeated inside one file once, not once per worker', async () => {
+    const { keys, store } = await setup();
+    const puts = new Map<string, number>();
+    const slow: Blockstore = {
+      put: async (cid, bytes) => {
+        puts.set(cid, (puts.get(cid) ?? 0) + 1);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        await store.put(cid, bytes);
+      },
+      get: (cid) => store.get(cid),
+      has: (cid) => store.has(cid),
+      delete: (cid) => store.delete(cid),
+      keys: () => store.keys(),
+    };
+    const drive = new Drive(slow, keys);
+    // All zeros chunk identically and convergent keys make every chunk the
+    // same block; the delayed put holds the first store open while the
+    // other workers reach the same CID.
+    const res = await drive.putFile(new Uint8Array(1_048_576), {
+      name: 'zeros.bin',
+      policy: 'convergent',
+      chunking: { min: 16_384, avg: 32_768, max: 65_536 },
+    });
+    expect(res.manifest.chunks.length).toBeGreaterThan(8);
+    expect(new Set(res.manifest.chunks.map((c) => c.cid)).size).toBe(1);
+    expect(puts.get(res.manifest.chunks[0]!.cid)).toBe(1);
+    expect(res.stats.bytesDeduped).toBeGreaterThan(0);
   });
 
   it('randomOrder is a permutation, also past 16,384 items', () => {
