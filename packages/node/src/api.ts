@@ -162,7 +162,7 @@ export function createApiServer(node: GhostNode, token: string, options: ApiOpti
   const expected = Buffer.from(`Bearer ${token}`);
   const expectedAgent = Buffer.from(`Bearer ${agentToken(token)}`);
   const corsOrigins = options.corsOrigins ?? [];
-  const uploads = options.uploadsDir ? new UploadSessions(options.uploadsDir) : null;
+  const uploads = options.uploadsDir ? new UploadSessions(options.uploadsDir) : null; const reservedNames = new Set<string>();
 
   const connectorState = (): { on: boolean; epoch: number } =>
     options.connectorControl?.get() ?? { on: options.connectorEpoch !== undefined, epoch: options.connectorEpoch ?? 0 };
@@ -350,13 +350,13 @@ export function createApiServer(node: GhostNode, token: string, options: ApiOpti
           const name = keepNew ? freeFileName(asked, [
             ...((await node.index?.list()) ?? []).map((e) => e.name),
             ...(node.vaultDocs ? liveFileNames(await node.vaultDocs.get<FilesDoc>(FILES_DOC)) : []),
-          ], by) : asked;
+          ...reservedNames], by) : asked; if (keepNew) reservedNames.add(name); try {
           const result = await node.drive.putFile(data, { name, mime, policy });
           const listed = await node.addFile({
             cid: result.cap.cid, capString: result.capString, name, mime, size: data.length,
             chunks: result.stats.chunks, created: Date.now(),
           });
-          return send(res, 200, { cap: result.capString, cid: result.cap.cid, size: data.length, ...result.stats, ...listed, name, ...(name !== asked ? { renamed: true, requestedName: asked } : {}) });
+          return send(res, 200, { cap: result.capString, cid: result.cap.cid, size: data.length, ...result.stats, ...listed, name, ...(name !== asked ? { renamed: true, requestedName: asked } : {}) }); } finally { if (keepNew) reservedNames.delete(name); }
         }
         if (route === 'POST /v1/cat') {
           // Streamed: the first bytes leave after one chunk and memory stays flat for any size. Each piece is already
