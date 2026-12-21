@@ -171,8 +171,8 @@ export class NodeMemory {
     const live = new Set([...sources.map((s) => s.ref), ...readable.map((f) => fileRef(f.cid)), ...groupFiles.map((f) => groupFileRef(f.group.id, f.entry.cid))]);
     for (const ref of this.index.refList()) if (!live.has(ref)) { this.index.removeRef(ref); this.dirty = true; }
     const changed = sources.filter((s) => this.index.fingerprintOf(s.ref) !== fingerprintOf(s));
-    const newFiles = readable.filter((f) => this.index.fingerprintOf(fileRef(f.cid)) !== f.cid);
-    const newGroupFiles = groupFiles.filter((f) => this.index.fingerprintOf(groupFileRef(f.group.id, f.entry.cid)) !== f.entry.cid);
+    const newFiles = readable.filter((f) => this.index.fingerprintOf(fileRef(f.cid)) !== fileFingerprint(f));
+    const newGroupFiles = groupFiles.filter((f) => this.index.fingerprintOf(groupFileRef(f.group.id, f.entry.cid)) !== fileFingerprint(f.entry, f.group.id));
     this.stats.pending = changed.length + newFiles.length + newGroupFiles.length;
     if (this.stats.pending === 0) { this.count(); await this.persist(); return; }
     this.stats.indexing = true;
@@ -187,8 +187,8 @@ export class NodeMemory {
         this.count();
       };
       for (const d of changed) await embedSource(d, fingerprintOf(d));
-      for (const f of newFiles) await embedSource(fileSource(f, await this.fileText(f)), f.cid);
-      for (const f of newGroupFiles) await embedSource(groupFileSource(f.group, f.entry, await this.fileText(f.entry)), f.entry.cid);
+      for (const f of newFiles) await embedSource(fileSource(f, await this.fileText(f)), fileFingerprint(f));
+      for (const f of newGroupFiles) await embedSource(groupFileSource(f.group, f.entry, await this.fileText(f.entry)), fileFingerprint(f.entry, f.group.id));
       this.stats.error = null;
       this.stats.lastIndexed = Date.now();
       this.log(`memory: ${this.index.size} passages from ${this.index.sources} sources`);
