@@ -8,9 +8,9 @@ describe('config writes', () => {
   it('setConfig twice leaves the last value readable by openRepo and no temp files', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ghostdrive-repo-'));
     try {
-      const repo = await initRepo(dir, { name: 'first' });
-      await setConfig(repo, { name: 'second' });
-      await setConfig(repo, { name: 'third' });
+      await initRepo(dir, { name: 'first' });
+      await setConfig(dir, { name: 'second' });
+      await setConfig(dir, { name: 'third' });
       const reopened = await openRepo(dir);
       expect(reopened.config.name).toBe('third');
       const names = await readdir(dir);
