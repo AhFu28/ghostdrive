@@ -28,7 +28,7 @@ export interface FilecoinColdOptions {
 }
 
 /** "calib2.ezpdpz.net" → "ezpdpz.net": the operator, as far as a URL can tell. */
-export function operatorOf(serviceUrl: string): string {
+/** A persisted pair is only usable when it holds exactly `copies` distinct provider ids; an empty/short/duplicate list (e.g. saved while a provider was left out) must be chosen again. */ export function pairFromState(ids: unknown, copies: number): bigint[] | null { if (!Array.isArray(ids) || ids.length !== copies) return null; const out: bigint[] = []; for (const id of ids) { if (typeof id !== 'string' || !/^\d+$/.test(id)) return null; const n = BigInt(id); if (out.includes(n)) return null; out.push(n); } return out; } export function operatorOf(serviceUrl: string): string {
   try {
     const host = new URL(serviceUrl).hostname.toLowerCase();
     return host.split('.').slice(-2).join('.');
@@ -102,7 +102,7 @@ export async function filecoinCold(o: FilecoinColdOptions): Promise<ColdStore> {
   let health = new ProviderHealth();
   try {
     const state = JSON.parse(await readFile(o.stateFile, 'utf8')) as { providerIds: string[]; health?: unknown };
-    pair = state.providerIds.map(BigInt);
+    pair = pairFromState(state.providerIds, copies);
     health = ProviderHealth.from(state.health);
   } catch { /* first segment */ }
   const saveState = (): Promise<void> => writeFile(o.stateFile, JSON.stringify({ providerIds: (pair ?? []).map(String), health: health.toJSON(), at: new Date().toISOString() }) + '\n', { mode: 0o600 });
