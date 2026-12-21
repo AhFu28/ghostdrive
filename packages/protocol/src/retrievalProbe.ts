@@ -318,6 +318,11 @@ export interface HotRating {
 
 /** The proposed hot admission rating: availability × speed, for providers seen at least HOT_MIN_AGE_DAYS. */
 export function hotRating(score: ProviderScore, ageDays: number, minAgeDays = HOT_MIN_AGE_DAYS): HotRating {
+  // NaN comparisons are all false, so an unknown age or latency would slip
+  // past every gate below and qualify: unknown never qualifies.
+  if (!Number.isFinite(ageDays) || !Number.isFinite(minAgeDays) || !Number.isFinite(score.latency)) {
+    return { provider: score.provider, rating: 0, qualifies: false, reason: 'age or latency unknown' };
+  }
   const b = Math.min(SPEED.length - 1, Math.max(0, Math.round(score.latency)));
   const rating = score.sufficient && Number.isFinite(score.availability) ? score.availability * SPEED[b]! : 0;
   const reason = !score.sufficient ? `reports from ${score.owners} of ${MIN_OWNERS} owners needed`
