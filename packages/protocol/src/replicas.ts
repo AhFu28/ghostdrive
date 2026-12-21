@@ -98,7 +98,10 @@ export class ReplicaBlockstore implements Blockstore {
     if (source.record.cids.length !== source.plain.length) throw new RangeError('replica: the record and the shard differ in length');
     source.plain.forEach((cid, position) => {
       const list = this.copies.get(cid) ?? [];
-      list.push({ cid: source.record.cids[position]!, position, key: source.dealKey });
+      const entry = { cid: source.record.cids[position]!, position, key: source.dealKey };
+      // Registering the same source again must not stack an identical copy:
+      // get would fetch the same whitened block once per duplicate.
+      if (!list.some((c) => c.cid === entry.cid && c.position === entry.position && c.key.length === entry.key.length && c.key.every((b, i) => b === entry.key[i]))) list.push(entry);
       this.copies.set(cid, list);
     });
   }
