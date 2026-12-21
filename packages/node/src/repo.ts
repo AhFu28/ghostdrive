@@ -208,14 +208,14 @@ export class FsVaultKV implements VaultKV {
   }
   async put(key: string, value: { keyId: string; sealed: string }): Promise<void> {
     await mkdir(this.dir, { recursive: true });
-    await writeFile(this.file(key), JSON.stringify(value), { mode: 0o600 });
+    const target = this.file(key); const tmp = `${target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`; try { await writeFile(tmp, JSON.stringify(value), { mode: 0o600 }); await chmod(tmp, 0o600).catch(() => undefined); await rename(tmp, target); } finally { await rm(tmp, { force: true }).catch(() => undefined); }
   }
   async delete(key: string): Promise<void> { await rm(this.file(key), { force: true }); }
   async values() {
     let files: string[] = [];
     try { files = await readdir(this.dir); } catch { return []; }
     const out: { keyId: string; sealed: string }[] = [];
-    for (const f of files) {
+    for (const f of files) { if (f.endsWith('.tmp')) continue;
       try { out.push(JSON.parse(await readFile(join(this.dir, f), 'utf8')) as { keyId: string; sealed: string }); } catch { /* skip */ }
     }
     return out;
