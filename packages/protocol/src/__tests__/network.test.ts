@@ -5,6 +5,8 @@ describe('bootstrap list', () => {
   it('defaults to the public relays, honours "off" and explicit lists', () => {
     expect(bootstrapFrom(undefined)).toEqual([...PUBLIC_RELAYS]);
     expect(bootstrapFrom('  ')).toEqual([...PUBLIC_RELAYS]);
+    expect(bootstrapFrom(',')).toEqual([...PUBLIC_RELAYS]);
+    expect(bootstrapFrom(' , , ')).toEqual([...PUBLIC_RELAYS]);
     expect(bootstrapFrom('off')).toEqual([]);
     expect(bootstrapFrom('/dns4/a/tcp/443/tls/ws/p2p/x, /dns4/b/tcp/443/tls/ws/p2p/y')).toEqual(['/dns4/a/tcp/443/tls/ws/p2p/x', '/dns4/b/tcp/443/tls/ws/p2p/y']);
   });
