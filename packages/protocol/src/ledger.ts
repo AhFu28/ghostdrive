@@ -337,7 +337,7 @@ export class RewardLedger {
 
   /** Eligible contributions for the next batch, sorted. */
   eligible(): string[] {
-    return [...this.used.keys(), ...this.services.keys()].filter((k) => this.weightOf(k) > 0n).sort();
+    return [...new Set([...this.used.keys(), ...this.services.keys()])].filter((k) => this.weightOf(k) > 0n).sort();
   }
 
   /**
