@@ -46,6 +46,10 @@ describe('succession', () => {
     const ab = await signSuccession(a, b, 1);
     const bc = await signSuccession(b, c, 2);
     expect(await previousGhostIds([ab, bc], c.ghostId)).toEqual([b.ghostId, a.ghostId]);
+    const grouped = c.ghostId.replace(/(.{4})/g, '$1 ').trim();
+    expect(await previousGhostIds([ab, bc], c.ghostId.toUpperCase())).toEqual([b.ghostId, a.ghostId]);
+    expect(await previousGhostIds([ab, bc], grouped)).toEqual([b.ghostId, a.ghostId]);
+    expect(await previousGhostIds([ab, bc], grouped.toUpperCase())).toEqual([b.ghostId, a.ghostId]);
     expect(await previousGhostIds([ab, { ...bc, at: 3 }], c.ghostId)).toEqual([]);
   });
 });
