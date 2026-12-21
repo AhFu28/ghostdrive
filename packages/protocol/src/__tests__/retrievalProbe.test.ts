@@ -207,6 +207,12 @@ describe('hot rating (proposed, not a gate)', () => {
     expect(hotRating(score(0.98, 1), 30).rating).toBeCloseTo(0.882, 3);
     expect(hotRating(score(1, 3), 30).qualifies).toBe(false);
   });
+  it('an unknown age or latency never qualifies', () => {
+    expect(hotRating(score(1, 0), Number.NaN).qualifies).toBe(false);
+    expect(hotRating(score(1, Number.NaN), 30).qualifies).toBe(false);
+    expect(hotRating(score(1, 0), 30, Number.NaN).qualifies).toBe(false);
+  });
+
   it('waits for the minimum age', () => {
     expect(hotRating(score(1, 0), 3)).toMatchObject({ qualifies: false, reason: `seen 3 of ${HOT_MIN_AGE_DAYS} days` });
   });
