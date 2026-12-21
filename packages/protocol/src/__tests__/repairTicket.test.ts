@@ -179,8 +179,8 @@ describe('malformed or foreign tickets are refused', () => {
 describe('delegate spelling variants', () => {
   it('a bare checksummed delegate is still the delegate for rank, verify and wait', async () => {
     const delegates = ['0x' + 'a'.repeat(40), '0x' + 'b'.repeat(40), 'c'.repeat(40)];
-    expect(repairRank(delegates, 'B'.repeat(40))).toBe(1);
-    expect(repairRank(delegates, '0x' + 'C'.repeat(40))).toBe(2);
+    expect(repairRank(delegates, 'B'.repeat(40), 0)).toBe(1);
+    expect(repairRank(delegates, '0x' + 'C'.repeat(40), 0)).toBe(2);
     const id = await Identity.fromSeed(new Uint8Array(32).fill(9));
     const b = { ...body({ delegates }), rootsHash: await repairRootsHash(shards(3, true)) } as RepairTicketBody;
     const t = await signRepairTicket(id, b);
