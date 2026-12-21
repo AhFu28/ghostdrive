@@ -185,10 +185,10 @@ export class NodeMemory {
         this.stats.pending = Math.max(0, this.stats.pending - 1);
         this.count();
       };
-      for (const d of changed) await embedSource(d, fingerprintOf(d));
-      for (const f of newFiles) await embedSource(fileSource(f, await this.fileText(f)), f.cid);
-      for (const f of newGroupFiles) await embedSource(groupFileSource(f.group, f.entry, await this.fileText(f.entry)), f.entry.cid);
-      this.stats.error = null;
+      let firstError: string | null = null; const attempt = async (run: () => Promise<void>): Promise<void> => { try { await run(); } catch (err) { firstError ??= err instanceof Error ? err.message : String(err); this.stats.pending = Math.max(0, this.stats.pending - 1); } }; for (const d of changed) await attempt(() => embedSource(d, fingerprintOf(d)));
+      for (const f of newFiles) await attempt(async () => embedSource(fileSource(f, await this.fileText(f)), f.cid));
+      for (const f of newGroupFiles) await attempt(async () => embedSource(groupFileSource(f.group, f.entry, await this.fileText(f.entry)), f.entry.cid));
+      this.stats.error = firstError;
       this.stats.lastIndexed = Date.now();
       this.log(`memory: ${this.index.size} passages from ${this.index.sources} sources`);
     } finally {
