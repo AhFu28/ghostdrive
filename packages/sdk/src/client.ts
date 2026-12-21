@@ -224,7 +224,7 @@ export class Ghostdrive {
     } catch (err) {
       if (!(err instanceof GhostdriveError) || err.status !== 503) throw err;
     }
-    const recent = (await this.files.list({ query: MEMORY_DIR, limit: KEYWORD_SCAN_LIMIT })).filter((f) => f.name.startsWith(MEMORY_DIR));
+    const recent = (await this.files.list({ query: MEMORY_DIR, limit: KEYWORD_SCAN_LIMIT })).filter((f) => f.name.startsWith(MEMORY_DIR) && f.size <= 25 * 1024 * 1024 && (/^text\//i.test(f.mime) || /\.(md|markdown|txt|text|json)$/i.test(f.name)));
     const minScore = opts.minScore ?? 0.34;
     const scored: Recalled[] = [];
     for (const f of recent) {
