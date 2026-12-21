@@ -8,7 +8,7 @@
  *   index/       sealed vault index (one file per entry)
  */
 
-import { mkdir, readFile, writeFile, chmod, readdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, chmod, readdir, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
