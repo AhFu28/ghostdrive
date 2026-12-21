@@ -11,7 +11,7 @@ let server: ReturnType<typeof createApiServer>;
 
 beforeAll(async () => {
   node = await GhostNode.create(new MemoryBlockstore(), { repoDir: '' });
-  server = createApiServer({ node, token: TOKEN, version: 'test', allowLan: true });
+  server = createApiServer(node, TOKEN, {});
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -41,6 +41,6 @@ describe('keep=new name reservation', () => {
     expect(entered).toBe(2);
     expect([a.status, b.status]).toEqual([200, 200]);
     expect(new Set([a.json.name, b.json.name])).toEqual(new Set(['race.txt', 'race (2).txt']));
-    expect(new Set(node.index.map((e) => e.name))).toEqual(new Set(['race.txt', 'race (2).txt']));
+    expect(new Set((await node.index.list()).map((e) => e.name))).toEqual(new Set(['race.txt', 'race (2).txt']));
   });
 });
