@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KeyRing } from '../crypto.js';
+import { formatGhostId } from '../identity.js';
 import { generateVaultRoot } from '../recovery.js';
 import { base32Decode, base32Encode } from '../cid.js';
 import { identityCid, openMessage, sealMessage, signIdentityRecord, verifyEnvelope, verifyIdentityRecord } from '../messages.js';
@@ -32,6 +33,18 @@ describe('messages between Ghost IDs', () => {
     expect(opened.body).toEqual({ text: 'see you at dawn', at: 1234, alias: 'dana', boxKey: dana.box.boxKey });
     await expect(openMessage(env, { ghostId: eve.id.ghostId, mailbox: eve.box })).rejects.toThrow(/not addressed/);
     await expect(openMessage(env, { ghostId: anna.id.ghostId, mailbox: eve.box })).rejects.toThrow(/could not open/);
+  });
+
+  it('seals to the canonical recipient when the Ghost ID is grouped for typing', async () => {
+    const dana = await person();
+    const anna = await person();
+    const grouped = formatGhostId(anna.id.ghostId);
+    expect(grouped).toContain(' ');
+    const env = await sealMessage(dana.id, dana.box, { ghostId: grouped, boxKey: anna.box.boxKey }, { text: 'grouped', at: 42 });
+    expect(env.to).toBe(anna.id.ghostId);
+    expect(await verifyEnvelope(env)).toBe(true);
+    const opened = await openMessage(env, { ghostId: anna.id.ghostId, mailbox: anna.box });
+    expect(opened.body.text).toBe('grouped');
   });
 
   it('rejects a tampered or re-addressed envelope', async () => {
