@@ -270,3 +270,22 @@ describe('deduplication across versions (protocol v3.1 per-chunk keys)', () => {
     expect(bytesEqual((await readFile(store, res.cap)).bytes, data)).toBe(true);
   });
 });
+
+describe('selfAudit corrupt block', () => {
+  it('flags a same-length corrupt block under its correct CID and passes an intact one', async () => {
+    const good = randomBytes(500);
+    const cid = await cidOf(good);
+    const corrupt = good.slice();
+    corrupt[0] = corrupt[0]! ^ 0xff;
+    const bad = new MemoryBlockstore();
+    await bad.put(cid, corrupt);
+    const badAudit = await selfAudit(bad, 10, () => 0);
+    expect(badAudit.failed).toEqual([cid]);
+    expect(badAudit.ok).toBe(0);
+    const intact = new MemoryBlockstore();
+    await intact.put(cid, good);
+    const goodAudit = await selfAudit(intact, 10, () => 0);
+    expect(goodAudit.failed).toEqual([]);
+    expect(goodAudit.ok).toBe(1);
+  });
+});
