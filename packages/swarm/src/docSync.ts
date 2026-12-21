@@ -263,8 +263,8 @@ export class DocSync {
     }
   }
 
-  private dropLink(id: string): void {
-    const link = this.links.get(id);
+  private dropLink(id: string, expected?: Link): void {
+    const link = this.links.get(id); if (expected && link !== expected) return;
     if (!link) return;
     this.links.delete(id);
     if (link.idle !== undefined) clearTimeout(link.idle);
@@ -312,11 +312,10 @@ export class DocSync {
       const answer = await turn;
       link.answered = true;
       if (link.idle !== undefined) clearTimeout(link.idle);
-      link.idle = setTimeout(() => this.dropLink(id), STREAM_IDLE_MS);
+      link.idle = setTimeout(() => this.dropLink(id, link), STREAM_IDLE_MS);
       return answer;
     } catch (err) {
-      this.dropLink(id);
-      throw err;
+      this.dropLink(id, link); throw err;
     }
   }
 
