@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GasWatch, gasRefusal, proofGas, runway } from '../providerGas.js';
+import { GasWatch, currentGasStatus, gasRefusal, proofGas, runway } from '../providerGas.js';
 
 const GWEI = 1_000_000_000n;
 const hot = { epochSeconds: 3600, challenges: 32 };
@@ -36,7 +36,7 @@ describe('runway', () => {
   });
 });
 
-describe('new deals and gas', () => {
+describe('new deals and gas', () => { it('stop clears the published status and cancels an in-flight top-up, and start resets', async () => { let resolveBalance!: (v: bigint) => void; const balance = new Promise<bigint>((r) => { resolveBalance = r; }); const sent: bigint[] = []; const watch = new GasWatch({ publicClient: { getBalance: () => balance, getGasPrice: async () => 6_000_000n, waitForTransactionReceipt: async () => ({ status: 'success' }) } as never, wallet: '0x00000000000000000000000000000000000000a1', commitments: () => [hot], funder: { account: { address: '0x00000000000000000000000000000000000000f0' }, chain: undefined, sendTransaction: async (tx: { value: bigint }) => { sent.push(tx.value); return '0x0000000000000000000000000000000000000000000000000000000000000001'; } } as never, topUpWei: 10n ** 15n }); const checking = watch.check(); watch.stop(); resolveBalance(proofGas(32) * 6_000_000n * 5n); await checking; expect(sent).toEqual([]); expect(watch.last).toBeNull(); expect(currentGasStatus()).toBeNull(); expect(watch.refusal(hot)).toBeNull(); watch.start(60_000); await watch.check(); expect(sent).toHaveLength(1); expect(watch.last).not.toBeNull(); watch.stop(); expect(watch.last).toBeNull(); expect(currentGasStatus()).toBeNull(); });
   it('refuses a deal the wallet could not keep proving for the minimum hours, and takes it with enough gas', () => {
     const price = 6_000_000n; // 0.006 gwei, Base Sepolia today
     const thin = proofGas(32) * price * 20n; // ~20 hourly proofs for everything
