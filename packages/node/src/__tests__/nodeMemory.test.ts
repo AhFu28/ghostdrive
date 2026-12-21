@@ -60,8 +60,8 @@ describe('memory on the node', () => {
     await memory.start();
     await wait(150);
     await memory.reindex();
-    expect(memory.stats.sources).toBe(3);
-    expect(memory.stats.passages).toBeGreaterThanOrEqual(3);
+    expect(memory.stats.sources).toBe(3); files[0]!.name = 'garage-bay.txt'; await memory.reindex();
+    const renamed = await memory.search('garage bay', 3, 0.1); expect(renamed.some((h) => h.chunk.title === 'garage-bay.txt')).toBe(true); expect(memory.stats.passages).toBeGreaterThanOrEqual(3);
 
     const lease = await memory.search('lease lisbon june', 3, 0.1);
     expect(lease[0]?.chunk.ref).toBe('note:n1');
