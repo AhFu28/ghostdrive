@@ -1198,6 +1198,7 @@ export class ShardKeeper {
 
         if (reply.accepted || adopted) {
           const previous = shard.dealId;
+          const old = { provider: shard.provider?.address ?? '', wallet: shard.wallet, vault: shard.vault };
           shard.dealId = newId;
           shard.provider = candidate;
           if (dealWallet !== undefined) { shard.wallet = dealWallet; await this.opts.dealWallets?.bind?.(dealWallet, newId); } else delete shard.wallet;
@@ -1213,6 +1214,11 @@ export class ShardKeeper {
             replicaInFlight = null;
           }
           this.stats[move ? 'moved' : first ? 'placed' : 'replaced'] += 1;
+          if (move && previous !== null) {
+            // the old deal runs to its end beside the new one, kept (settled, slashed if it fails, its wallet bound) until then
+            this.extraDeals.push({ dealId: String(previous), setId: set.id ?? '', index: shard.index, provider: old.provider, ...(old.wallet !== undefined ? { wallet: old.wallet } : {}), ...(old.vault ? { vault: true } : {}) });
+            this.saveMemory();
+          }
           this.emit({
             kind: move ? 'moved' : first ? 'placed' : 'replaced', index: shard.index, dealId: newId,
             detail: move ? `${candidate.address} (another operator); deal ${String(previous)} runs to its end` : candidate.address,
