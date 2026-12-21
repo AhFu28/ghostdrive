@@ -48,9 +48,9 @@ export interface PulseOptions {
 
 const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-export class Pulse {
+type SeenPeer = ReturnType<Libp2p['getConnections']>[number]['remotePeer']; export class Pulse {
   private server: Server | null = null;
-  private readonly seen = new Map<string, number>();
+  private readonly seen = new Map<string, { at: number; peer: SeenPeer }>();
   private readonly tickets = new Map<string, true>();
   private readonly byMethod = new Map<string, number>();
   private readonly byDay = new Map<string, number>();
@@ -85,7 +85,7 @@ export class Pulse {
         this.hour(ms);
       }
     } catch { /* no member since */ }
-    this.o.libp2p.addEventListener('connection:close', (e) => { this.seen.set(e.detail.remotePeer.toString(), this.now()); });
+    this.o.libp2p.addEventListener('connection:close', (e) => { this.seen.set(e.detail.remotePeer.toString(), { at: this.now(), peer: e.detail.remotePeer }); });
     this.server = createServer((req, res) => { void this.handle(req, res); });
     await new Promise<void>((resolve, reject) => {
       this.server!.once('error', reject);
@@ -116,16 +116,16 @@ export class Pulse {
     const self = this.o.libp2p.peerId.toString();
     const ids = new Set<string>();
     for (const c of this.o.libp2p.getConnections()) ids.add(c.remotePeer.toString());
-    for (const [id, at] of this.seen) {
-      if (t - at <= ONLINE_WINDOW_MS) ids.add(id); else this.seen.delete(id);
+    for (const [id, s] of this.seen) {
+      if (t - s.at <= ONLINE_WINDOW_MS) ids.add(id); else this.seen.delete(id);
     }
     ids.delete(self);
     let nodes = 0;
     for (const id of ids) {
-      const conn = this.o.libp2p.getConnections().find((c) => c.remotePeer.toString() === id);
-      if (!conn) continue;
+      const peerId = this.o.libp2p.getConnections().find((c) => c.remotePeer.toString() === id)?.remotePeer ?? this.seen.get(id)?.peer;
+      if (!peerId) continue;
       try {
-        const peer = await this.o.libp2p.peerStore.get(conn.remotePeer);
+        const peer = await this.o.libp2p.peerStore.get(peerId);
         if (peer.protocols.includes(this.o.nodeProtocol)) nodes++;
       } catch { /* not identified yet */ }
     }
