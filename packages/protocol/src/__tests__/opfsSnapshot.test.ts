@@ -17,9 +17,9 @@ describe('OpfsSnapshotStore.write', () => {
     const dir = { getFileHandle: async () => file };
     const root = { getDirectoryHandle: async () => dir };
     const store = new OpfsSnapshotStore(root as never);
-    await expect(store.write(new TextEncoder().encode('new-snapshot'))).rejects.toThrow('quota');
+    await expect(store.write('index', new TextEncoder().encode('new-snapshot'))).rejects.toThrow('quota');
     expect(abort).toHaveBeenCalledTimes(1);
     expect(writable.close).not.toHaveBeenCalled();
-    expect(await store.read()).toEqual(old);
+    expect(await store.read('index')).toEqual(old);
   });
 });
