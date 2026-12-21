@@ -20,17 +20,17 @@ export const aiConfigSchema = z.object({
  * app): 9B from 32 GB, 4B from 16 GB, 2B from 8 GB, 0.8B below. Measured with MLX on Apple silicon: 4B ~27 tok/s,
  * 9B ~16 tok/s .
  */
-const LADDER: readonly { readonly gb: number; readonly model: string }[] = [
-  { gb: 32, model: 'qwen3.5:9b' }, { gb: 16, model: 'qwen3.5:4b' }, { gb: 8, model: 'qwen3.5:2b' }, { gb: 0, model: 'qwen3.5:0.8b' },
+/* Rungs are GiB, matching totalmem() / 1024 ** 3: a PC sold as 16 GB reports ~14.9 GiB, so a 16 rung would never fit it. */ const LADDER: readonly { readonly gib: number; readonly model: string }[] = [
+  { gib: 29.8, model: 'qwen3.5:9b' }, { gib: 14.9, model: 'qwen3.5:4b' }, { gib: 7.45, model: 'qwen3.5:2b' }, { gib: 0, model: 'qwen3.5:0.8b' },
 ];
 
 /**
  * The model `auto` means on this machine: the largest rung that fits its memory and that Ollama already has (an
  * `-mlx` build counts), else the largest smaller one Ollama has; with none installed, the rung to `ollama pull`.
  */
-export function fitModel(installed: readonly string[], totalGB: number): string {
+export function fitModel(installed: readonly string[], totalGiB: number): string {
   const has = (m: string): string | undefined => installed.find((n) => n === m || n === `${m}-mlx` || n === `${m}:latest`);
-  const fits = LADDER.filter((r) => totalGB >= r.gb);
+  const fits = LADDER.filter((r) => totalGiB >= r.gib);
   for (const r of fits) { const n = has(r.model); if (n) return n; }
   return fits[0]?.model ?? 'qwen3.5:0.8b';
 }
