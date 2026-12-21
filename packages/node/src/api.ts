@@ -61,6 +61,7 @@ export class HttpError extends Error {
 }
 
 export function send(res: ServerResponse, status: number, body: unknown): void {
+  if (res.destroyed || res.writableEnded) return; // client already gone
   const json = JSON.stringify(body);
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(json);
@@ -487,7 +488,10 @@ export function createApiServer(node: GhostNode, token: string, options: ApiOpti
           const parsed = chatRequestSchema.safeParse(await readJson(req, MAX_CHAT_BYTES));
           if (!parsed.success) throw new HttpError(400, 'messages[] required');
           const { messages, max_tokens, temperature, json, model } = parsed.data;
-          const reply = await options.ai.chat(messages, {
+          const client = new AbortController();
+      res.once('close', () => client.abort()); // stop upstream work if the client goes away
+      const reply = await options.ai.chat(messages, {
+        signal: client.signal,
             ...(model !== undefined ? { model } : {}),
             ...(max_tokens !== undefined ? { maxTokens: max_tokens } : {}),
             ...(temperature !== undefined ? { temperature } : {}),
