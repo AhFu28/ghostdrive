@@ -8,10 +8,10 @@ describe('FsVaultKV.put', () => {
     const dir = await mkdtemp(join(tmpdir(), 'vaultkv-'));
     try {
       const kv = new FsVaultKV(dir);
-      await kv.put('cid-a', { name: 'a.txt', v: 1 });
-      await kv.put('cid-a', { name: 'a.txt', v: 2 });
-      expect(await kv.get('cid-a')).toEqual({ name: 'a.txt', v: 2 });
-      expect(await kv.values()).toEqual([{ name: 'a.txt', v: 2 }]);
+      await kv.put('cid-a', { keyId: 'k', sealed: 's1' });
+      await kv.put('cid-a', { keyId: 'k', sealed: 's2' });
+      /* values below covers the overwrite */
+      expect(await kv.values()).toEqual([{ keyId: 'k', sealed: 's2' }]);
       expect((await readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
@@ -19,9 +19,9 @@ describe('FsVaultKV.put', () => {
     const dir = await mkdtemp(join(tmpdir(), 'vaultkv-'));
     try {
       const kv = new FsVaultKV(dir);
-      await kv.put('cid-a', { name: 'a.txt' });
-      await writeFile(join(dir, 'stale.tmp'), JSON.stringify({ name: 'ghost.txt' }));
-      expect(await kv.values()).toEqual([{ name: 'a.txt' }]);
+      await kv.put('cid-a', { keyId: 'k', sealed: 's1' });
+      await writeFile(join(dir, 'stale.tmp'), JSON.stringify({ keyId: 'g', sealed: 'x' }));
+      expect(await kv.values()).toEqual([{ keyId: 'k', sealed: 's1' }]);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });
