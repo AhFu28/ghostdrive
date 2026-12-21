@@ -238,13 +238,14 @@ export function combineGaters(...gaters: Partial<ConnectionGater>[]): Partial<Co
 export async function keepAlive(node: Pick<Libp2p, 'peerStore'>, addrs: readonly string[]): Promise<number> {
   let tagged = 0;
   for (const a of addrs) {
-    const id = [...multiaddr(a).getComponents()].reverse().find((c) => c.name === 'p2p')?.value;
-    if (!id) continue;
-    await node.peerStore.merge(peerIdFromString(id), {
-      multiaddrs: [multiaddr(a)],
-      tags: { [KEEP_ALIVE]: { value: 1 } },
-    });
-    tagged += 1;
+    try {
+      const id = [...multiaddr(a).getComponents()].reverse().find((c) => c.name === 'p2p')?.value;
+      if (!id) continue;
+      await node.peerStore.merge(peerIdFromString(id), {
+        multiaddrs: [multiaddr(a)],
+        tags: { [KEEP_ALIVE]: { value: 1 } },
+      });
+      tagged += 1;
   }
-  return tagged;
+  catch { continue; } } return tagged;
 }
