@@ -14,6 +14,8 @@ export const PUBLIC_RELAYS: readonly string[] = [
 export function bootstrapFrom(setting: string | undefined): string[] {
   const v = (setting ?? '').trim();
   if (v === 'off') return [];
-  if (!v) return [...PUBLIC_RELAYS];
-  return v.split(',').map((s) => s.trim()).filter(Boolean);
+  const list = v.split(',').map((s) => s.trim()).filter(Boolean);
+  // A setting of only separators (" , , ") parses to nothing: that is the
+  // empty setting, not "off" — fall back to the public relays.
+  return list.length > 0 ? list : [...PUBLIC_RELAYS];
 }
