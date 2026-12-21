@@ -360,7 +360,7 @@ export function adoptNewSets(live: StoredSet[], disk: readonly StoredSet[]): Sto
   const byId = new Map(disk.map((s) => [s.id, s]));
   for (const s of live) {
     const d = byId.get(s.id);
-    if (d && !s.deals.some((x) => x.dealId !== null) && (d.terms.decimals !== s.terms.decimals || d.terms.pricePerGiBEpoch !== s.terms.pricePerGiBEpoch)) {
+    if (d && !s.deals.some((x) => x.dealId !== null) && (d.terms.decimals !== s.terms.decimals || d.terms.pricePerGiBEpoch !== s.terms.pricePerGiBEpoch || d.terms.epochs !== s.terms.epochs)) {
       Object.assign(s, { terms: d.terms });
     }
   }
