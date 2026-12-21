@@ -289,7 +289,7 @@ export class Drive {
     const plaintextHash = await hasher.digest();
     let done = 0;
     report({ phase: 'encrypting', done, total: size });
-    let seen = 0;
+    let seen = 0; const hasher2 = createSha256();
     const counted = async function* (): AsyncGenerator<Uint8Array> {
       for await (const piece of open()) { seen += piece.length; yield piece; }
     };
