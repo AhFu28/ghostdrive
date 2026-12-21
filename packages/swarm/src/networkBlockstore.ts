@@ -48,7 +48,7 @@ export interface NetworkBlockstoreOptions {
 }
 
 /** The calls NetworkBlockstore makes on the exchange (BlockExchange; tests and benchmarks simulate it). */
-export type BlockSource = Pick<BlockExchange, 'fetchManyFrom' | 'takeTransportFailure'> & Partial<Pick<BlockExchange, 'takeRejected'>>;
+export type BlockSource = Pick<BlockExchange, 'fetchManyFrom' | 'takeTransportFailure'> & Partial<Pick<BlockExchange, 'takeRejected' | 'takeRateLimited'>>;
 
 /** What one source delivered to this reader (observable in /v1/status and in dev). */
 export interface SourceStats {
@@ -440,7 +440,7 @@ export class NetworkBlockstore implements Blockstore {
       // an exchange that does not report blocks as they arrive: count them now
       for (const [cid, block] of got) if (byCid.has(cid)) onBlock(cid, block);
       const lied = this.exchange.takeRejected?.(peer) ?? 0;
-      const broke = this.exchange.takeTransportFailure(peer);
+      const broke = this.exchange.takeTransportFailure(peer); const limited = this.exchange.takeRateLimited?.(peer) ?? false;
       const now = Date.now();
       if (lied > 0) {
         s.rejected += lied;
@@ -448,7 +448,7 @@ export class NetworkBlockstore implements Blockstore {
         this.holders.delete(key);
         this.multipath.banned += 1;
       } else if (got.size > 0 || delivered > 0) { this.holders.set(key, now); this.misses.delete(key); }
-      else if (!broke && !req.ctl.signal.aborted) this.misses.set(key, now);
+      else if (!broke && !limited && !req.ctl.signal.aborted) this.misses.set(key, now);
       if (req.ctl.signal.aborted && delivered < waiters.length) {
         // cancelled because the others were faster: this source is at least this slow per block
         const slow = (now - started) / Math.max(1, delivered + 1);
@@ -460,7 +460,7 @@ export class NetworkBlockstore implements Blockstore {
         w.reqs.delete(req);
         if (w.settled) continue;
         // The peer did not say "not found": its connection broke (a relayed circuit rebuilt). Ask it again.
-        if (broke) {
+        if (broke || limited) {
           const n = (w.broken.get(key) ?? 0) + 1;
           w.broken.set(key, n);
           if (n <= RETRIES_PER_PEER) w.tried.delete(key);
