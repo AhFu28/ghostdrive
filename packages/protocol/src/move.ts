@@ -117,7 +117,7 @@ export interface MoveReport extends RekeyReport {
 
 /** Runs (or finishes) a move. Safe to call again after any interruption. */
 export async function moveVault(opts: MoveOptions): Promise<MoveReport> {
-  const now = opts.now ?? Date.now;
+  if (opts.from.keyId === opts.to.keyId) throw new MoveError('the new words are the same as the old words'); const now = opts.now ?? Date.now;
   const ids = opts.docs.ids.filter((id) => id !== MOVE_DOC);
   const [fromId, toId] = await Promise.all([opts.from.identity(), opts.to.identity()]);
   const previous = await opts.docs.from.get<MoveDoc>(MOVE_DOC);
