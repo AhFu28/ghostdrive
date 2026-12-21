@@ -159,3 +159,23 @@ describe('ErasureBlockstore', () => {
     await expect(readFile(tooMany, put.capString)).rejects.toThrow();
   });
 });
+
+describe('ErasureBlockstore repeated block', () => {
+  it('tries every stripe holding the block, in order, until one rebuilds', async () => {
+    const x = bytes(500, 1);
+    const a = bytes(500, 2);
+    const b = bytes(500, 3);
+    const plan = await planErasure([x, a, x, b], 2, 1);
+    const [s1, s2] = plan.layout.stripes;
+    const xCid = s1!.data[0]!;
+    expect(s2!.data[0]).toBe(xCid);
+    const fromFirst = new MemoryBlockstore();
+    await fromFirst.put(s1!.data[1]!, a);
+    await fromFirst.put(s1!.parity[0]!, plan.parityBlocks.get(s1!.parity[0]!)!);
+    expect(same(await new ErasureBlockstore(fromFirst, [plan.layout]).get(xCid), x)).toBe(true);
+    const fromSecond = new MemoryBlockstore();
+    await fromSecond.put(s2!.data[1]!, b);
+    await fromSecond.put(s2!.parity[0]!, plan.parityBlocks.get(s2!.parity[0]!)!);
+    expect(same(await new ErasureBlockstore(fromSecond, [plan.layout]).get(xCid), x)).toBe(true);
+  });
+});
