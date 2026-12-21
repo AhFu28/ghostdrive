@@ -125,7 +125,7 @@ export class GasWatch {
     return this.reading;
   }
 
-  private checking: Promise<GasStatus> | null = null;
+  private checking: Promise<GasStatus> | null = null; private stopped = false;
   /**
    * A reading and, when the wallet is low and a funder is set, a top-up (at most one per `topUpEveryMs`). Concurrent
    * checks share one; a refresh in flight never makes a check skip its top-up. `topUp: false` is a refresh.
@@ -137,12 +137,12 @@ export class GasWatch {
   }
 
   private async checkAndTopUp(): Promise<GasStatus> {
-    const reading = await this.readChain();
+    const reading = await this.readChain(); if (this.stopped) return this.record(reading);
     const status = this.record(reading);
     if (!status.low || !this.o.funder || (this.lastTopUp !== null && this.now() - this.lastTopUp < (this.o.topUpEveryMs ?? 3_600_000))) return status;
     const value = this.o.topUpWei ?? 500_000_000_000_000n;
     try {
-      const hash = await this.o.funder.sendTransaction({ to: this.o.wallet, value, account: this.o.funder.account, chain: this.o.funder.chain });
+      if (this.stopped) return status; const hash = await this.o.funder.sendTransaction({ to: this.o.wallet, value, account: this.o.funder.account, chain: this.o.funder.chain });
       await this.o.publicClient.waitForTransactionReceipt({ hash });
       this.lastTopUp = this.now();
       this.o.log?.(`provider: topped up ${this.o.wallet} with ${value} wei from the funding wallet`);
@@ -166,18 +166,18 @@ export class GasWatch {
       wallet: this.o.wallet, balanceWei: String(balance), gasPriceWei: String(gasPrice), proofsLeft: r.proofsLeft,
       hoursLeft: Number.isFinite(r.hoursLeft) ? r.hoursLeft : null, low, minHours: this.minHours, checkedAt: this.now(), lastTopUpAt: this.lastTopUp,
     };
-    current = this.status;
-    return this.status;
+    if (!this.stopped) current = this.status;
+    const s = this.status; if (this.stopped) this.status = null; return s;
   }
 
   start(intervalMs = 300_000): void {
-    if (this.timer) return;
+    this.stopped = false; if (this.timer) return;
     void this.check().catch(() => undefined);
     this.timer = setInterval(() => { void this.check().catch(() => undefined); }, intervalMs);
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
+    this.stopped = true; if (current === this.status) current = null; this.status = null; if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 }
