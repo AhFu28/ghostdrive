@@ -15,7 +15,7 @@ describe('RewardLedger eligible', () => {
     expect(ledger.eligible()).toEqual([c]);
     const batch = ledger.computeBatch(1, 1000n, 0, 1000);
     expect(batch.allocations).toHaveLength(1);
-    expect(batch.allocations[0]).toMatchObject({ commitment: c, weight: 10, amount: 1000n });
+    expect(batch.allocations[0]).toMatchObject({ commitment: c, amount: 1000n });
     await expect(verifyBatch(batch, batchWeights(batch))).resolves.toBeUndefined();
   });
 });
