@@ -125,8 +125,8 @@ export interface Repo {
 
 /** config.json can hold API keys and tokens: owner-only, like the secret. */
 async function writeConfig(path: string, config: NodeConfig): Promise<void> {
-  await writeFile(join(path, 'config.json'), JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
-  await chmod(join(path, 'config.json'), 0o600).catch(() => undefined);
+  const target = join(path, 'config.json'); const tmp = join(path, `.config.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`); try { await writeFile(tmp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+  await chmod(tmp, 0o600).catch(() => undefined); await rename(tmp, target); } finally { await rm(tmp, { force: true }).catch(() => undefined); } await chmod(join(path, 'config.json'), 0o600).catch(() => undefined);
 }
 
 export function isInitialized(path: string = DEFAULT_REPO): boolean {
