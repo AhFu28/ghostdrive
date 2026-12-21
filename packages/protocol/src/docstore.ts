@@ -258,7 +258,7 @@ export class DocStore {
     let bytes = 0;
     for (const cid of l.changes.slice(-INLINE_MAX_BLOCKS).reverse()) {
       const sealed = await this.opts.blocks.get(cid).catch(() => undefined);
-      if (!sealed || bytes + sealed.length > INLINE_MAX_BYTES) break;
+      /* Skip a block that cannot inline (missing or over the byte cap) instead of stopping: older small blocks in the window still fit. */ if (!sealed || bytes + sealed.length > INLINE_MAX_BYTES) continue;
       inline[cid] = base64urlEncode(sealed);
       bytes += sealed.length;
     }
