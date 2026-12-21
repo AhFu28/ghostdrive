@@ -17,7 +17,7 @@ function fakeLibp2p(conns: { id: string; node: boolean }[]) {
   const lp = {
     peerId: { toString: () => 'self' },
     getConnections: () => conns.map((c) => ({ remotePeer: peer(c.id) })),
-    peerStore: { get: async (p: { id: string }) => ({ protocols: conns.find((c) => c.id === p.id)?.node ? [NODE] : ['/ipfs/id/1.0.0'] }) },
+    peerStore: { get: async (p: { id: string }) => ({ protocols: (conns.find((c) => c.id === p.id)?.node || p.id.startsWith('node')) ? [NODE] : ['/ipfs/id/1.0.0'] }) },
     addEventListener: (_: string, f: Listener) => { listeners.push(f); },
   };
   return { lp: lp as unknown as Libp2p, close: (id: string) => listeners.forEach((f) => f({ detail: { remotePeer: peer(id) } })) };
@@ -44,13 +44,13 @@ describe('pulse', () => {
 
   it('counts online devices, nodes among them, and peers seen in the last two minutes', async () => {
     let t = 1_000_000;
-    const f = fakeLibp2p([{ id: 'browser1', node: false }, { id: 'node1', node: true }]);
+    const f = fakeLibp2p([{ id: 'browser1', node: false }]);
     const pulse = new Pulse({ libp2p: f.lp, dir, port: 0, nodeProtocol: NODE, now: () => t });
     await pulse.start();
-    f.close('browser2');
-    expect(await pulse.stats()).toMatchObject({ online: 3, nodes: 1 });
+    f.close('node1');
+    expect(await pulse.stats()).toMatchObject({ online: 2, nodes: 1 });
     t += ONLINE_WINDOW_MS + 1;
-    expect((await pulse.stats()).online).toBe(2);
+    expect((await pulse.stats()).online).toBe(1);
     await pulse.stop();
   });
 
