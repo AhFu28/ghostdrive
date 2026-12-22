@@ -283,7 +283,7 @@ describe('deduplication across versions (protocol v3.1 per-chunk keys)', () => {
       opened = true;
       yield new Uint8Array([1]);
     }
-    await expect(drive.putStream(source(), { maxRefsPerBlock: 0 })).rejects.toThrow(
+    await expect(drive.putStream(() => source(), { maxRefsPerBlock: 0 })).rejects.toThrow(
       'maxRefsPerBlock must be a positive integer',
     );
     expect(opened).toBe(false);
