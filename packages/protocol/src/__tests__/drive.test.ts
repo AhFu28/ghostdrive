@@ -269,4 +269,26 @@ describe('deduplication across versions (protocol v3.1 per-chunk keys)', () => {
     expect(res.manifest.chunks.every((c) => c.k === undefined)).toBe(true);
     expect(bytesEqual((await readFile(store, res.cap)).bytes, data)).toBe(true);
   });
+
+  it('refuses a maxRefsPerBlock that is not a positive integer before storing chunks', async () => {
+    const { drive, inner } = await setup();
+    for (const maxRefsPerBlock of [0, -1, 0.5, 1.5, NaN, -Infinity]) {
+      await expect(drive.putFile(new Uint8Array([1]), { maxRefsPerBlock })).rejects.toThrow(
+        'maxRefsPerBlock must be a positive integer',
+      );
+    }
+    expect(inner.size).toBe(0);
+    let opened = false;
+    async function* source() {
+      opened = true;
+      yield new Uint8Array([1]);
+    }
+    await expect(drive.putStream(source(), { maxRefsPerBlock: 0 })).rejects.toThrow(
+      'maxRefsPerBlock must be a positive integer',
+    );
+    expect(opened).toBe(false);
+    expect(inner.size).toBe(0);
+    const ok = await drive.putFile(new Uint8Array([1, 2, 3]), { maxRefsPerBlock: Infinity });
+    expect(ok.manifest.chunks.length).toBeGreaterThan(0);
+  });
 });
