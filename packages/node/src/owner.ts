@@ -59,6 +59,22 @@ export interface OwnerConfig {
   sets: StoredSet[];
 }
 
+/**
+ * The dollar price to keep for a payment token in owner setup: an explicit valid --token-usd flag
+ * wins; otherwise the saved price only carries over when the token is unchanged, so switching
+ * tokens never prices the new token at the old token's rate.
+ */
+export function tokenPriceForToken(
+  cfg: Pick<OwnerConfig, 'token' | 'tokenUsd'> | null | undefined,
+  token: string,
+  flag: string | undefined,
+): number | undefined {
+  const explicit = flag === undefined ? NaN : Number(flag);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  if (cfg && cfg.token.toLowerCase() === token.toLowerCase()) return cfg.tokenUsd;
+  return undefined;
+}
+
 interface ListingJson { address: Address; endpoint: string; stake: string; pricePerGiBEpoch: string; capacityGiB: number; region: string; operator?: string }
 interface SetJson {
   id: string; name: string; createdAt: string; layout: ErasureLayout;
