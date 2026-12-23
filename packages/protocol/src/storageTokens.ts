@@ -131,10 +131,17 @@ export function blindTokens(key: TokenKey, count: number): { blinded: string[]; 
 /** The tokens from the broker's blind signatures; a signature that does not unblind to a valid token is refused. */
 export function finishTokens(key: TokenKey, state: BlindState, blindSigs: readonly string[]): StorageToken[] {
   const { n, k } = tokenKeyParts(key);
+  if (!state || !Array.isArray(state.nonces) || !Array.isArray(state.factors) || state.nonces.length === 0 || state.nonces.length !== state.factors.length) throw new Error('damaged blind-token state: nonce and factor counts differ');
+  for (let i = 0; i < state.nonces.length; i++) {
+    const nonce = state.nonces[i]!;
+    const factor = state.factors[i]!;
+    if (!(nonce instanceof Uint8Array) || nonce.length !== 32 || typeof factor !== 'bigint' || factor <= 1n || factor >= n) throw new Error('damaged blind-token state: nonce or factor out of range');
+  }
   if (blindSigs.length !== state.nonces.length) throw new Error('the broker signed a different number of tokens');
   return blindSigs.map((s, i) => {
     const sig = (bytesToBig(b64uDecode(s)) * modInverse(state.factors[i]!, n)) % n;
     const token = { nonce: b64uEncode(state.nonces[i]!), sig: b64uEncode(bigToBytes(sig, k)) };
+    
     if (!verifyToken(key, token)) throw new Error('the broker returned a token that does not verify');
     return token;
   });
