@@ -42,21 +42,36 @@ export function accountFor(path: string): string {
   return `node-${createHash('sha256').update(resolve(path)).digest('hex').slice(0, 24)}`;
 }
 
-function run(cmd: string, args: readonly string[], input?: string): Promise<{ code: number; out: string; err: string }> {
+const STORE_TIMEOUT_MS = 15_000;
+
+// Both branches are bounded: a locked keychain or Secret Service prompt (headless, SSH, no
+// desktop session) must fail the write, not hang the node for ever waiting for an answer
+// nobody can give.
+export function run(cmd: string, args: readonly string[], input?: string, timeoutMs = STORE_TIMEOUT_MS): Promise<{ code: number; out: string; err: string }> {
   return new Promise((done) => {
     if (input === undefined) {
-      execFile(cmd, args, { encoding: 'utf8', timeout: 15_000 }, (e, out, err) => {
+      execFile(cmd, args, { encoding: 'utf8', timeout: timeoutMs }, (e, out, err) => {
         const code = e ? (typeof (e as { code?: unknown }).code === 'number' ? (e as { code: number }).code : 1) : 0;
         done({ code, out: String(out ?? ''), err: String(err ?? '') });
       });
       return;
     }
     const p = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = ''; let err = '';
+    let out = ''; let err = ''; let settled = false;
+    const finish = (code: number, why?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      done({ code, out, err: why ?? err });
+    };
+    const timer = setTimeout(() => {
+      p.kill();
+      finish(1, err || cmd + ' did not answer within ' + timeoutMs + ' ms');
+    }, timeoutMs);
     p.stdout.on('data', (d: Buffer) => { out += d.toString('utf8'); });
     p.stderr.on('data', (d: Buffer) => { err += d.toString('utf8'); });
-    p.on('error', (e) => done({ code: 1, out, err: err || e.message }));
-    p.on('close', (code) => done({ code: code ?? 1, out, err }));
+    p.on('error', (e) => finish(1, err || e.message));
+    p.on('close', (code) => finish(code ?? 1));
     p.stdin.end(input);
   });
 }
