@@ -23,8 +23,19 @@ describe('storage requests', () => {
     const cold = await signStoragePut(id, [{ cid: cids[0]!, size: 3 }], now, 'cold');
     expect(cold.body.tier).toBe('cold');
     expect(await storageRequestProblem(cold, 'storage_put', now)).toBeNull();
-    const bad = await signStoragePut(id, [{ cid: cids[0]!, size: 3 }], now, 'warm' as never);
-    expect(await storageRequestProblem(bad, 'storage_put', now)).toMatch(/tier/);
+    await expect(signStoragePut(id, [{ cid: cids[0]!, size: 3 }], now, 'warm' as never)).rejects.toThrow(/tier/);
+  });
+});
+
+describe('signStoragePut batch validation', () => {
+  it('refuses a block batch the broker must reject instead of signing it', async () => {
+    const id = await Identity.fromSeed(seed(3));
+    const cid = await cidOf(new Uint8Array([9, 9, 9]));
+    await expect(signStoragePut(id, [])).rejects.toThrow(/a put holds 1 to 64 blocks/);
+    await expect(signStoragePut(id, Array.from({ length: 65 }, () => ({ cid, size: 3 })))).rejects.toThrow(/a put holds 1 to 64 blocks/);
+    await expect(signStoragePut(id, [{ cid, size: 3 }, { cid, size: 3 }])).rejects.toThrow(/a block is listed twice/);
+    await expect(signStoragePut(id, [{ cid: 'not-a-cid', size: 3 }])).rejects.toThrow(/a block reference is malformed/);
+    await expect(signStoragePut(id, [{ cid, size: 0 }])).rejects.toThrow(/a block reference is malformed/);
   });
 });
 
