@@ -30,6 +30,24 @@ describe('Drive end-to-end', () => {
     expect(order).not.toEqual(chunks);
   });
 
+  it('readFile stops starting chunk fetches after the first failure', async () => {
+    const { drive, store } = await setup();
+    const data = randomBytes(3_000_000);
+    const res = await drive.putFile(data, { name: 'big.bin', mime: 'application/octet-stream' });
+    expect(res.manifest.chunks.length).toBeGreaterThan(8);
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    // By call order, so the shuffled chunk order cannot matter: call 1 is the manifest,
+    // call 2 is the first chunk fetch (held), call 3 is the second chunk fetch (fails).
+    const watching = { ...store, get: async (cid: string) => { calls++; if (calls === 2) await gate; if (calls === 3) throw new Error('boom'); return store.get(cid); } } as typeof store;
+    const reading = readFile(watching, res.capString, { concurrency: 2 });
+    await expect(reading).rejects.toThrow('boom');
+    release(); // the held fetch finishes; no further chunk fetch may start
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toBe(3);
+  });
+
   it('randomOrder is a permutation, also past 16,384 items', () => {
     const o = randomOrder(40_000);
     expect(new Set(o).size).toBe(40_000);
