@@ -269,6 +269,7 @@ export interface ProviderScore {
  * and the score is then not `sufficient`). `owners` is the median number of reporters on those days.
  */
 export function providerScores(reports: readonly SignedProbeReport[], minOwners = MIN_OWNERS): ProviderScore[] {
+  if (!Number.isSafeInteger(minOwners) || minOwners < 1) throw new RangeError('minOwners must be a reporter count: a safe integer of at least 1');
   // latest report per (reporter, day): a re-sent report replaces, never adds
   const latest = new Map<string, SignedProbeReport>();
   for (const r of reports) latest.set(`${r.signer}:${r.body.day}`, r);
