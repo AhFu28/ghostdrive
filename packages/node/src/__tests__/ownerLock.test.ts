@@ -58,6 +58,42 @@ describe('the owner lock across processes', () => {
     await expect(stat(lock)).rejects.toMatchObject({ code: 'ENOENT' }); // ours: removed
   });
 
+  it('a displaced holder does not keep renewing its successor lock', async () => {
+    const dir = await fresh();
+    const lock = join(dir, 'owner.lock');
+    const renewMs = OWNER_LOCK.renewMs;
+    OWNER_LOCK.renewMs = 5;
+    try {
+      await withOwnerLock(dir, async () => {
+        await writeFile(lock, '999 successor'); // as if a waiter took the stale lock over
+        await utimes(lock, OLD, OLD);
+        await new Promise((r) => setTimeout(r, 30)); // absorb at most one renew already in flight
+        await utimes(lock, OLD, OLD);
+        await new Promise((r) => setTimeout(r, 120));
+        expect((await stat(lock)).mtimeMs).toBeLessThan(OLD.getTime() + 60_000);
+      });
+    } finally {
+      OWNER_LOCK.renewMs = renewMs;
+    }
+    expect(await readFile(lock, 'utf8')).toBe('999 successor');
+  });
+
+  it('a holder still renews its own lock', async () => {
+    const dir = await fresh();
+    const lock = join(dir, 'owner.lock');
+    const renewMs = OWNER_LOCK.renewMs;
+    OWNER_LOCK.renewMs = 5;
+    try {
+      await withOwnerLock(dir, async () => {
+        await utimes(lock, OLD, OLD);
+        await new Promise((r) => setTimeout(r, 120));
+        expect((await stat(lock)).mtimeMs).toBeGreaterThan(OLD.getTime() + 60_000);
+      });
+    } finally {
+      OWNER_LOCK.renewMs = renewMs;
+    }
+  });
+
   it('a stale lock is taken over; a fresh one is waited for', async () => {
     const dir = await fresh();
     const lock = join(dir, 'owner.lock');
