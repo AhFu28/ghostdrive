@@ -31,6 +31,13 @@ describe('unlinkable storage tokens', () => {
     expect(verifyToken(b.key, { nonce: tokens[1]!.nonce, sig: tokens[0]!.sig })).toBe(false);
   });
 
+  it('signStorageIssue refuses an empty, oversized or duplicate blinded batch', async () => {
+    const [me] = await ids(1);
+    await expect(signStorageIssue(me!, b.key, [])).rejects.toThrow(/ask for 1 to 32 tokens at a time/);
+    await expect(signStorageIssue(me!, b.key, Array.from({ length: 33 }, (_, i) => 'blinded-' + i))).rejects.toThrow(/ask for 1 to 32 tokens at a time/);
+    await expect(signStorageIssue(me!, b.key, ['same', 'same'])).rejects.toThrow(/twice in one issue/);
+  });
+
   it('a wrong blind signature is caught by the client before it is kept', () => {
     const { blinded, state } = blindTokens(b.key, 2);
     const sigs = blinded.map(b.sign);
