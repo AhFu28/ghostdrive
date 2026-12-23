@@ -17,6 +17,13 @@ function broker(): { key: TokenKey; sign: (blinded: string) => string } {
 const ids = async (n: number): Promise<Identity[]> => Promise.all(Array.from({ length: n }, () => Identity.fromSeed(crypto.getRandomValues(new Uint8Array(32)))));
 
 describe('unlinkable storage tokens', () => {
+  it('b64uDecode refuses a non-canonical spelling instead of decoding it to the same bytes', () => {
+    expect(() => b64uDecode('AB')).toThrow(/base64url/);
+    expect(() => b64uDecode('A')).toThrow(/base64url/);
+    expect(() => b64uDecode('AAAAA')).toThrow(/base64url/);
+    expect(b64uDecode('AA')).toEqual(new Uint8Array([0]));
+    expect(b64uEncode(b64uDecode('aGVsbG8'))).toBe('aGVsbG8');
+  });
   const b = broker();
 
   it('a blind-signed token verifies, and a forged or altered one does not', () => {

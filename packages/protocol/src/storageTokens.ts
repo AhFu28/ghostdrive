@@ -46,9 +46,11 @@ export function b64uEncode(b: Uint8Array): string {
 }
 
 export function b64uDecode(s: string): Uint8Array {
-  if (!B64.test(s)) throw new Error('not base64url');
+  if (!B64.test(s) || s.length % 4 === 1) throw new Error('not base64url');
   const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const out = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  if (b64uEncode(out) !== s) throw new Error('not base64url');
+  return out;
 }
 
 export const bytesToBig = (b: Uint8Array): bigint => { let n = 0n; for (const x of b) n = (n << 8n) | BigInt(x); return n; };
