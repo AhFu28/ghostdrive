@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -52,6 +52,48 @@ async function start(dir: string, cold: ColdStore, freeBytes = 10_000) {
   const get = (cid: string) => fetch(`${base}/storage/block/${cid}`);
   return { b, put, usage, drop, get };
 }
+
+describe('storage broker: torn last line', () => {
+  it('starts past a torn fragment in ledger and segments, then appends cleanly', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'broker-'));
+    dirs.push(dir);
+    const cold = memoryCold();
+    const me = await Identity.fromSeed(new Uint8Array(32).fill(31));
+    const s = await start(dir, cold);
+    const mine = await blocks(31, 2, 1000);
+    expect((await s.put(me, mine)).status).toBe(200);
+    await s.b.flushCold(true);
+    await s.b.stop();
+    await appendFile(join(dir, 'ledger.jsonl'), '{"t":"put","ghost":"tor');
+    await appendFile(join(dir, 'segments.jsonl'), '{"id":"tor');
+    const again = await start(dir, cold);
+    expect(await again.usage(me)).toMatchObject({ usedBytes: 2000, blocks: 2 });
+    expect((await again.get(mine[0]!.cid)).status).toBe(200);
+    const more = await blocks(32, 1, 1000);
+    expect((await again.put(me, more)).status).toBe(200);
+    await again.b.stop();
+    const third = await start(dir, cold);
+    expect(await third.usage(me)).toMatchObject({ usedBytes: 3000, blocks: 3 });
+    expect((await third.get(more[0]!.cid)).status).toBe(200);
+    await third.b.stop();
+  });
+
+  it('still refuses to start on a damaged middle ledger line', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'broker-'));
+    dirs.push(dir);
+    const cold = memoryCold();
+    const me = await Identity.fromSeed(new Uint8Array(32).fill(32));
+    const s = await start(dir, cold);
+    expect((await s.put(me, await blocks(33, 1, 1000))).status).toBe(200);
+    expect((await s.put(me, await blocks(34, 1, 1000))).status).toBe(200);
+    await s.b.stop();
+    const ledger = join(dir, 'ledger.jsonl');
+    const NL = String.fromCharCode(10);
+    const lines = (await readFile(ledger, 'utf8')).split(NL).filter(Boolean);
+    await writeFile(ledger, [lines[0], '{"t":"put","ghost":"tor', ...lines.slice(1)].join(NL) + NL);
+    await expect(start(dir, cold)).rejects.toThrow(/ledger\.jsonl line 2 is damaged/);
+  });
+});
 
 describe('storage broker: Filecoin failing', () => {
   // one failed flush stayed the result of every later one (the same error over and over, blocks never sent) because the
