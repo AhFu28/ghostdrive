@@ -99,6 +99,11 @@ export class SegmentBuilder {
     if (bytes.length === 0 || bytes.length > MAX_BLOCK_BYTES) throw new SegmentError(`a block holds 1 to ${MAX_BLOCK_BYTES} bytes`);
     if (parseCID(cid).codec !== CODEC_RAW) throw new SegmentError('segments hold raw blocks only');
     const grow = sectionBytes(cid, bytes.length);
+    // false means "start the next segment with this block", so a block that cannot fit even
+    // in an empty segment must refuse loudly instead of returning false for ever.
+    if (grow + 128 > this.maxBytes) {
+      throw new SegmentError('a block of ' + bytes.length + ' bytes can never fit in a segment of ' + this.maxBytes + ' bytes');
+    }
     // 128 bytes of headroom for the header and the filler's own framing
     if (this.total + grow + 128 > this.maxBytes) return false;
     this.blocks.push({ cid, bytes });

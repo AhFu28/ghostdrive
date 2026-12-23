@@ -11,6 +11,19 @@ async function block(seed: number, size = 4096): Promise<{ cid: string; bytes: U
 }
 
 describe('segments', () => {
+  it('refuses a block that can never fit instead of returning false for ever', async () => {
+    const x = await block(9, SEGMENT_MIN_BYTES);
+    const b = new SegmentBuilder(SEGMENT_MIN_BYTES);
+    expect(() => b.add(x.cid, x.bytes)).toThrow(SegmentError);
+    expect(() => b.add(x.cid, x.bytes)).toThrow(/never fit/);
+    expect(b.count).toBe(0);
+    // a block that fits an empty segment still returns false when this one is full
+    const small = await block(10, 600_000);
+    const other = await block(11, 600_000);
+    expect(b.add(small.cid, small.bytes)).toBe(true);
+    expect(b.add(other.cid, other.bytes)).toBe(false);
+  });
+
   it('packs blocks into a CAR whose sections give every block back under its own CID', async () => {
     const blocks = await Promise.all([1, 2, 3].map((s) => block(s, 256 * 1024)));
     const b = new SegmentBuilder();
