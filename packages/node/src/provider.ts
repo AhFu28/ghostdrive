@@ -248,29 +248,53 @@ export class ProviderService {
       }
     }
     if (!cids) throw new Error('could not read the block list');
-    const blocks: Uint8Array[] = [];
-    let changed = false;
-    for (const cid of cids) {
-      const got = await this.ensureBlock(deal, cid);
-      if (!got) throw new Error(`cannot repair block ${cid}`);
-      changed ||= got.repaired;
-      blocks.push(got.block);
-    }
+    const { blocks, changed } = await this.ensureBlocks(deal, cids, 'block');
     if (changed) this.trees.delete(deal.dealId);
     return blocks;
   }
 
-  /** Every shard this provider holds for an erasure-coded deal, present and valid locally, in commitment order. */
-  private async repairShard(deal: Extract<ProviderDeal, { shard: unknown }>): Promise<Uint8Array[]> {
-    const blocks: Uint8Array[] = [];
-    let changed = false;
-    for (const cid of shardCidsOf(deal.shard)) {
-      const got = await this.ensureBlock(deal, cid);
-      if (!got) throw new Error(`cannot repair shard block ${cid}`);
-      if (got.repaired && !(await this.opts.local.has(cid))) await this.opts.local.put(cid, got.block);
-      changed ||= got.repaired;
-      blocks.push(got.block);
+    /** ensureBlock for a whole commitment: unique CIDs, at most 8 fetches in
+     * flight, blocks back in commitment order. The first failure stops new
+     * fetches, in-flight ones settle, and the earliest failure is thrown. */
+    private async ensureBlocks(
+      deal: ProviderDeal,
+      cids: string[],
+      label: string,
+    ): Promise<{ blocks: Uint8Array[]; changed: boolean }> {
+      const unique = [...new Set(cids)];
+      const got = new Map<string, { block: Uint8Array; repaired: boolean }>();
+      const errors = new Map<number, unknown>();
+      let next = 0;
+      let failed = false;
+      const worker = async (): Promise<void> => {
+        for (let i = next++; i < unique.length && !failed; i = next++) {
+          const cid = unique[i]!;
+          try {
+            const one = await this.ensureBlock(deal, cid);
+            if (!one) throw new Error('cannot repair ' + label + ' ' + cid);
+            // A shard block rebuilt by erasure decode is not stored by the
+            // fetch itself; a replica block already is.
+            if ('shard' in deal && one.repaired && !(await this.opts.local.has(cid))) {
+              await this.opts.local.put(cid, one.block);
+            }
+            got.set(cid, one);
+          } catch (err) {
+            failed = true;
+            errors.set(i, err);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(8, unique.length) }, () => worker()));
+      if (errors.size > 0) throw errors.get(Math.min(...errors.keys()));
+      return {
+        blocks: cids.map((cid) => got.get(cid)!.block),
+        changed: [...got.values()].some((one) => one.repaired),
+      };
     }
+
+    /** Every shard this provider holds for an erasure-coded deal, present and valid locally, in commitment order. */
+  private async repairShard(deal: Extract<ProviderDeal, { shard: unknown }>): Promise<Uint8Array[]> {
+    const { blocks, changed } = await this.ensureBlocks(deal, shardCidsOf(deal.shard), 'shard block');
     if (changed) this.trees.delete(deal.dealId);
     return blocks;
   }
