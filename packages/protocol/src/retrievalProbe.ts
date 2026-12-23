@@ -71,12 +71,18 @@ export function latencyBucket(ms: number): number {
  * value repeats at the bounds (a clamp would pile probes up at exactly the minimum). `rand` is uniform in [0, 1).
  */
 export function nextProbeGap(rand: () => number, meanMs = PROBE_MEAN_GAP_MS): number {
+  if (!Number.isFinite(meanMs) || meanMs <= 0) throw new RangeError('meanMs must be a finite, positive mean gap');
+  const draw = (): number => {
+    const r = rand();
+    if (!(r >= 0 && r < 1)) throw new RangeError('rand must return a value in [0, 1)');
+    return r;
+  };
   const scale = Math.max(1, meanMs - PROBE_MIN_GAP_MS);
   for (let i = 0; i < 8; i++) {
-    const gap = PROBE_MIN_GAP_MS - Math.log(1 - rand()) * scale;
+    const gap = PROBE_MIN_GAP_MS - Math.log(1 - draw()) * scale;
     if (gap <= PROBE_MAX_GAP_MS) return Math.round(gap);
   }
-  return Math.round(PROBE_MIN_GAP_MS + rand() * (PROBE_MAX_GAP_MS - PROBE_MIN_GAP_MS));
+  return Math.round(PROBE_MIN_GAP_MS + draw() * (PROBE_MAX_GAP_MS - PROBE_MIN_GAP_MS));
 }
 
 /** One shard under a deal, as the prober sees it. */
