@@ -54,7 +54,7 @@ export class GatewayBlockstore implements Blockstore {
   }
 
   put(): Promise<void> { return Promise.reject(new Error('GatewayBlockstore is read-only; use a pinner to publish')); }
-  delete(): Promise<void> { return Promise.resolve(); }
+  delete(): Promise<void> { return Promise.reject(new Error('GatewayBlockstore is read-only; a gateway block cannot be deleted')); }
   async *keys(): AsyncIterable<string> { /* a gateway cannot enumerate */ }
 }
 
