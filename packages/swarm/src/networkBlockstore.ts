@@ -181,7 +181,7 @@ export class NetworkBlockstore implements Blockstore {
 
   async put(cid: string, bytes: Uint8Array): Promise<void> {
     await this.local.put(cid, bytes);
-    this.announce(cid, true);
+    void this.announce(cid, true);
   }
 
   async get(cid: string): Promise<Uint8Array | undefined> {
@@ -219,18 +219,27 @@ export class NetworkBlockstore implements Blockstore {
 
   /** Re-announce every local block (on start, and periodically). Returns how many were announced. */
   async reprovideAll(): Promise<number> {
-    let n = 0;
-    for await (const cid of this.local.keys()) {
-      this.announce(cid, false);
-      n += 1;
-    }
-    return n;
+    const cids: string[] = [];
+    for await (const cid of this.local.keys()) cids.push(cid);
+    let announced = 0;
+    let next = 0;
+    // At most 32 DHT provides in flight: an old store can hold tens of
+    // thousands of blocks, and each provide can take its full 30s timeout.
+    const worker = async (): Promise<void> => {
+      while (next < cids.length) {
+        const cid = cids[next] as string;
+        next += 1;
+        if (await this.announce(cid, false)) announced += 1;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(32, cids.length) }, () => worker()));
+    return announced;
   }
 
-  private announce(cid: string, fresh: boolean): void {
-    if (!this.provideBlocks) return;
-    void this.node.contentRouting.provide(CID.parse(cid), { signal: AbortSignal.timeout(30_000) })
-      .then(() => { try { this.onAnnounced?.(cid, fresh); } catch { /* a listener never breaks announcing */ } }, () => undefined);
+  private announce(cid: string, fresh: boolean): Promise<boolean> {
+    if (!this.provideBlocks) return Promise.resolve(false);
+    return this.node.contentRouting.provide(CID.parse(cid), { signal: AbortSignal.timeout(30_000) })
+      .then(() => { try { this.onAnnounced?.(cid, fresh); } catch { /* a listener never breaks announcing */ } return true; }, () => false);
   }
 
   private flushQueued = false;
@@ -288,7 +297,7 @@ export class NetworkBlockstore implements Blockstore {
     }
     if (block) {
       await this.local.put(w.cid, block).catch(() => undefined);
-      this.announce(w.cid, false);
+      void this.announce(w.cid, false);
     }
     w.resolve(block);
   }

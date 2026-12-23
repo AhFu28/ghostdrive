@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { CID } from 'multiformats/cid';
+import { sha256 } from 'multiformats/hashes/sha2';
 import { NetworkBlockstore } from '../networkBlockstore.js';
 import { shuffled } from '../exchange.js';
 import { MemStore, blockIds, readBlocks, simSwarm, type SimProfile } from './simSwarm.js';
@@ -101,3 +103,56 @@ describe('shuffled', () => {
     expect(shuffled(Array.from({ length: 40_000 }, (_, i) => i))).toHaveLength(40_000);
   });
 });
+
+  describe('reprovideAll', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    async function seededStore(provideImpl: () => Promise<void>, provide = true) {
+      const sim = simSwarm([fast], BLOCK);
+      sim.node.contentRouting.provide = provideImpl;
+      const local = new MemStore();
+      for (let i = 0; i < 100; i++) {
+        const digest = await sha256.digest(new TextEncoder().encode('reprovide-' + i));
+        local.blocks.set(CID.createV1(0x55, digest).toString(), new Uint8Array([1]));
+      }
+      return new NetworkBlockstore(sim.node, local, sim.exchange, { provide });
+    }
+
+    it('starts at most 32 provides, refills as they settle, returns the announced count', async () => {
+      let started = 0;
+      const resolvers: Array<() => void> = [];
+      const store = await seededStore(() => {
+        started += 1;
+        return new Promise<void>((resolve) => resolvers.push(resolve));
+      });
+      const pending = store.reprovideAll();
+      await tick();
+      expect(started).toBe(32);
+      resolvers.shift()?.();
+      await tick();
+      expect(started).toBe(33);
+      while (resolvers.length > 0) {
+        resolvers.shift()?.();
+        await tick();
+      }
+      await expect(pending).resolves.toBe(100);
+    });
+
+    it('counts only successful announces', async () => {
+      let started = 0;
+      const store = await seededStore(async () => {
+        started += 1;
+        if (started === 1) throw new Error('dht down');
+      });
+      await expect(store.reprovideAll()).resolves.toBe(99);
+    });
+
+    it('returns 0 and starts nothing when provide is off', async () => {
+      let started = 0;
+      const store = await seededStore(async () => {
+        started += 1;
+      }, false);
+      await expect(store.reprovideAll()).resolves.toBe(0);
+      expect(started).toBe(0);
+    });
+  });
