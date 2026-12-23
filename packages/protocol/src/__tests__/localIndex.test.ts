@@ -14,6 +14,17 @@ const entry = (i: number, name = `file-${i}.txt`): VaultEntry => ({
   mime: 'text/plain', size: i * 10, chunks: 1, created: 1_000 + i,
 });
 
+describe('OpfsSnapshotStore.read', () => {
+  it('a missing or empty snapshot is undefined, a failed read throws', async () => {
+    const store = new OpfsSnapshotStore(new MemDir());
+    expect(await store.read('never-written')).toBeUndefined();
+    await store.write('empty', new Uint8Array(0));
+    expect(await store.read('empty')).toBeUndefined();
+    const failing = { getDirectoryHandle: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); } };
+    await expect(new OpfsSnapshotStore(failing as never).read('snapshot')).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
 describe('LocalIndex', () => {
   it('lists newest first, pages, searches, updates and removes', async () => {
     const idx = await LocalIndex.open({ keys: await ring(1), store: new MemorySnapshotStore(), sqlite });
