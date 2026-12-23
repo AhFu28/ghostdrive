@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Identity, MemoryBlockstore, ProbeBudget, planErasure, probeDay, shardBlocks, type ErasureLayout, type ProbeTarget } from '@ghostdrive/protocol';
@@ -45,6 +45,32 @@ function seeded(seed: number): () => number {
 }
 
 describe('retrieval prober', () => {
+  it('one malformed entry in probes.json does not take down every pin health', async () => {
+    const d = await dir();
+    const at = Date.UTC(2026, 11, 23);
+    await writeFile(join(d, 'probes.json'), JSON.stringify({
+      v: 1,
+      shards: {
+        'pin-a:0': { provider: '0xaaa', history: [{ at, ok: true, ms: 12 }, { at: 'soon', ok: true, ms: 1 }] },
+        'pin-a:1': { provider: '0xbbb', history: 'oops' },
+        'pin-b:0': null,
+      },
+      tallies: { '20446': { '0xaaa': { ok: 1, fail: 0, lats: [0, 'slow'] }, '0xbbb': { ok: 'many', fail: 0, lats: [] } } },
+      seen: { '0xaaa': at, '0xbbb': 'yesterday' },
+      reports: [
+        { signer: '0xaaa', sig: 'sig', body: { day: 20446, results: [{ p: '0xaaa', ok: 1, fail: 0, lat: 0 }] } },
+        { nope: true },
+      ],
+    }));
+    const state = await readProbeState(d);
+    expect(Object.keys(state.shards)).toEqual(['pin-a:0']);
+    expect(state.shards['pin-a:0']!.history).toEqual([{ at, ok: true, ms: 12 }]);
+    expect(state.tallies).toEqual({ '20446': { '0xaaa': { ok: 1, fail: 0, lats: [0] } } });
+    expect(state.seen).toEqual({ '0xaaa': at });
+    expect(state.reports).toHaveLength(1);
+    expect(pinHealth(state, 'pin-a', at + 1000)).toEqual({ verifiedAt: at, providersOk: 1, providersProbed: 1 });
+  });
+
   it('reads a run of the shard with the same want-list a normal read sends, and records a pass', async () => {
     const provider = await node();
     const owner = await node();

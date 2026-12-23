@@ -41,10 +41,72 @@ export interface ProbeState {
 
 export const probesFile = (repoPath: string): string => join(repoPath, 'probes.json');
 
+// probes.json is trusted only structurally: a cast checks nothing, so one malformed
+// entry (a hand edit, an older writer, a torn write that still parses) would wedge
+// every reader that assumes these shapes. Drop what cannot be interpreted at the
+// read boundary; everything the current writer produces passes unchanged. This is
+// not signature re-verification.
+type UnknownRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as UnknownRecord) : {};
+}
+
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function cleanOutcome(value: unknown): ProbeOutcome | null {
+  const o = asRecord(value);
+  return finite(o.at) && typeof o.ok === 'boolean' && finite(o.ms) ? { at: o.at, ok: o.ok, ms: o.ms } : null;
+}
+
+function cleanReport(value: unknown): SignedProbeReport | null {
+  const r = asRecord(value);
+  const body = asRecord(r.body);
+  if (typeof r.signer !== 'string' || typeof r.sig !== 'string' || !finite(body.day) || !Array.isArray(body.results)) return null;
+  const results = body.results.filter((entry) => {
+    const e = asRecord(entry);
+    return typeof e.p === 'string' && finite(e.ok) && finite(e.fail) && finite(e.lat);
+  });
+  return { ...r, body: { ...body, day: body.day, results } } as unknown as SignedProbeReport;
+}
+
+function cleanProbeState(value: unknown): ProbeState {
+  const parsed = asRecord(value);
+  const shards: ProbeState['shards'] = {};
+  for (const [key, entry] of Object.entries(asRecord(parsed.shards))) {
+    const shard = asRecord(entry);
+    if (typeof shard.provider !== 'string' || !Array.isArray(shard.history)) continue;
+    const history = shard.history
+      .map(cleanOutcome)
+      .filter((o): o is ProbeOutcome => o !== null)
+      .slice(-HISTORY);
+    shards[key] = { provider: shard.provider, history };
+  }
+  const tallies: ProbeState['tallies'] = {};
+  for (const [day, entry] of Object.entries(asRecord(parsed.tallies))) {
+    const providers: Record<string, { ok: number; fail: number; lats: number[] }> = {};
+    for (const [provider, tally] of Object.entries(asRecord(entry))) {
+      const t = asRecord(tally);
+      if (!finite(t.ok) || t.ok < 0 || !finite(t.fail) || t.fail < 0 || !Array.isArray(t.lats)) continue;
+      providers[provider] = { ok: t.ok, fail: t.fail, lats: t.lats.filter(finite) };
+    }
+    tallies[day] = providers;
+  }
+  const seen: ProbeState['seen'] = {};
+  for (const [provider, at] of Object.entries(asRecord(parsed.seen))) {
+    if (finite(at)) seen[provider] = at;
+  }
+  const reports = Array.isArray(parsed.reports)
+    ? parsed.reports.map(cleanReport).filter((r): r is SignedProbeReport => r !== null)
+    : [];
+  return { v: 1, shards, tallies, seen, reports };
+}
+
 export async function readProbeState(repoPath: string): Promise<ProbeState> {
   try {
-    const s = JSON.parse(await readFile(probesFile(repoPath), 'utf8')) as Partial<ProbeState>;
-    return { v: 1, shards: s.shards ?? {}, tallies: s.tallies ?? {}, seen: s.seen ?? {}, reports: s.reports ?? [] };
+    return cleanProbeState(JSON.parse(await readFile(probesFile(repoPath), 'utf8')) as unknown);
   } catch { return { v: 1, shards: {}, tallies: {}, seen: {}, reports: [] }; }
 }
 
