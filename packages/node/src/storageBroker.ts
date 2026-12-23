@@ -317,6 +317,7 @@ export class StorageBroker {
     if (seen.length >= (this.o.newOwnersPerAddressPerDay ?? 5)) return false;
     seen.push(this.now());
     this.newOwners.set(net, seen);
+    if (this.newOwners.size > 10_000) for (const [k, v] of this.newOwners) if (!v.some((t) => t > since)) this.newOwners.delete(k);
     return true;
   }
 

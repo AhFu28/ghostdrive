@@ -228,6 +228,21 @@ describe('buying space', () => {
   const payment = (req: { payTo: string; resource: string; maxAmountRequired: string }, nonce: string) =>
     Buffer.from(JSON.stringify({ x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload: { signature: '0x', permit: { owner: '0x01', spender: '0xfa', value: req.maxAmountRequired, nonce, deadline: '9999999999' }, payTo: req.payTo, resource: req.resource } })).toString('base64');
 
+  it('prunes expired new-owner budgets once the map grows past 10,000 networks', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'broker-'));
+    dirs.push(dir);
+    let now = 1_000_000_000;
+    const b = new StorageBroker({ dir, port: 0, cold: memoryCold(), freeBytes: 10_000, segmentBytes: 1 << 20, flushAfterMs: 60_000, now: () => now });
+    const gate = b as unknown as { newOwnerAllowed(a: string): boolean; newOwners: Map<string, number[]> };
+    for (let i = 0; i < 10_001; i++) expect(gate.newOwnerAllowed('10.' + ((i >> 8) & 255) + '.' + (i & 255) + '.1')).toBe(true);
+    expect(gate.newOwners.size).toBe(10_001);
+    now += 86_400_001; // every stored budget is now older than a day
+    expect(gate.newOwnerAllowed('192.0.2.1')).toBe(true);
+    expect(gate.newOwners.size).toBe(1); // expired networks pruned, active one kept
+    for (let i = 0; i < 4; i++) expect(gate.newOwnerAllowed('192.0.2.1')).toBe(true);
+    expect(gate.newOwnerAllowed('192.0.2.1')).toBe(false); // 6th new owner in a day from one network
+  });
+
   it('quotes with 402 in x402 terms, grants the space once the payment settles, and never twice for one payment', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'broker-'));
     dirs.push(dir);
