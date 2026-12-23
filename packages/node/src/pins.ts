@@ -156,6 +156,7 @@ export async function createPin(
 
 /** New terms on an older set's schedule: its epoch length and challenges, the price and epochs rescaled to that epoch. */
 export function keptSchedule(old: StoredSet['terms'], next: StoredSet['terms']): StoredSet['terms'] {
+  if (old.epochBlocks <= 0n || !Number.isInteger(old.challenges) || old.challenges < 1) return next; // a stored schedule that cannot run: take the new terms whole
   if (old.epochBlocks === next.epochBlocks && old.challenges === next.challenges) return next;
   const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
   return {
