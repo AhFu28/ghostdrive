@@ -31,6 +31,14 @@ describe('unlinkable storage tokens', () => {
     expect(verifyToken(b.key, { nonce: tokens[1]!.nonce, sig: tokens[0]!.sig })).toBe(false);
   });
 
+  it('finishTokens refuses a damaged blind-token state instead of blaming the broker', () => {
+    const { blinded, state } = blindTokens(b.key, 2);
+    const sigs = blinded.map(b.sign);
+    expect(() => finishTokens(b.key, { nonces: state.nonces, factors: state.factors.slice(1) }, sigs)).toThrow(/damaged blind-token state/);
+    expect(() => finishTokens(b.key, { nonces: [new Uint8Array(31), state.nonces[1]!], factors: state.factors }, sigs)).toThrow(/damaged blind-token state/);
+    expect(() => finishTokens(b.key, { nonces: state.nonces, factors: [1n, state.factors[1]!] }, sigs)).toThrow(/damaged blind-token state/);
+  });
+
   it('a wrong blind signature is caught by the client before it is kept', () => {
     const { blinded, state } = blindTokens(b.key, 2);
     const sigs = blinded.map(b.sign);
