@@ -79,8 +79,11 @@ export function storageDealProblem(d: StorageDealTerms): string | null {
 }
 
 /** bytes × seconds: what the receipt weighs in the storage pool, its bytes capped at STORAGE_COUNT.maxDealBytes. */
-export const storageWeight = (b: Pick<StorageServiceBody, 'bytes' | 'epoch_seconds'>): bigint =>
-  BigInt(Math.min(b.bytes, STORAGE_COUNT.maxDealBytes)) * BigInt(b.epoch_seconds);
+export const storageWeight = (b: Pick<StorageServiceBody, 'bytes' | 'epoch_seconds'>): bigint => {
+  if (!Number.isSafeInteger(b.bytes) || b.bytes <= 0 || b.bytes % 1024 !== 0) throw new StorageServiceError('bytes must be a positive multiple of 1 KiB');
+  if (!Number.isSafeInteger(b.epoch_seconds) || b.epoch_seconds < 30) throw new StorageServiceError('epoch seconds must be at least 30');
+  return BigInt(Math.min(b.bytes, STORAGE_COUNT.maxDealBytes)) * BigInt(b.epoch_seconds);
+};
 
 /** Verifies the signature and the body; the chain check (the tx emitted EpochProven) is the caller's. */
 export async function verifyStorageReceipt(r: StorageReceipt): Promise<void> {

@@ -15,6 +15,15 @@ const body = (over: Partial<StorageServiceBody> = {}): StorageServiceBody => ({
 const TABLE7 = { storage: 6300, compute: 2700, retrieval: 1000 } as const;
 
 describe('storage service receipts', () => {
+  it('storageWeight refuses invalid bytes or epoch seconds instead of weighing them negative', () => {
+    for (const bytes of [NaN, Infinity, -1024, 0, 1000, 1024.5]) {
+      expect(() => storageWeight(body({ bytes }))).toThrow(/1 KiB/);
+    }
+    for (const epoch_seconds of [NaN, Infinity, -300, 0, 29, 30.5]) {
+      expect(() => storageWeight(body({ epoch_seconds }))).toThrow(/at least 30/);
+    }
+    expect(storageWeight(body())).toBe(1_048_576n * 300n);
+  });
   it('one proven epoch is one commitment, weighed bytes × seconds, signed by the operator', async () => {
     const op = await Identity.fromSeed(new Uint8Array(32).fill(1));
     const r = await signStorageReceipt(op, body());
