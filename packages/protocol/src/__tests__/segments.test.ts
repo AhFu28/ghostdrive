@@ -94,4 +94,16 @@ describe('segments', () => {
     ])).toEqual(['b', 'c']);
     expect(() => compactionPlan([], 0)).toThrow(SegmentError);
   });
+
+  it('does not plan a segment twice or on impossible byte counts', () => {
+    const segs = [
+      { id: 'dead', payloadBytes: 100, liveBytes: 10 },
+      { id: 'dead', payloadBytes: 100, liveBytes: 10 },
+      { id: 'negative', payloadBytes: 100, liveBytes: -50 },
+      { id: 'over', payloadBytes: 100, liveBytes: 150 },
+      { id: 'nan', payloadBytes: 100, liveBytes: Number.NaN },
+      { id: 'infinite', payloadBytes: Number.POSITIVE_INFINITY, liveBytes: 0 },
+    ];
+    expect(compactionPlan(segs)).toEqual(['dead']);
+  });
 });
