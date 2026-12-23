@@ -65,11 +65,26 @@ export class IndexedDBVaultKV implements VaultKV {
 }
 
 export class VaultIndex {
+  private readonly queues = new Map<string, Promise<unknown>>();
+
   constructor(private readonly kv: VaultKV, private readonly keys: KeyRing) {}
+
+  /** Operations on one entry take effect in call order, so a remove is not undone by an earlier write landing late. */
+  private serial<T>(cid: string, op: () => Promise<T>): Promise<T> {
+    const run = (this.queues.get(cid) ?? Promise.resolve()).then(op, op);
+    const tail = run.catch(() => undefined);
+    this.queues.set(cid, tail);
+    void tail.then(() => {
+      if (this.queues.get(cid) === tail) this.queues.delete(cid);
+    });
+    return run;
+  }
 
   private key(cid: string): string { return `${this.keys.keyId}:${cid}`; }
 
-  async add(entry: VaultEntry): Promise<void> {
+  add(entry: VaultEntry): Promise<void> { return this.serial(entry.cid, () => this.addNow(entry)); }
+
+  private async addNow(entry: VaultEntry): Promise<void> {
     parseCap(entry.capString);
     const key = this.key(entry.cid);
     // v2: the record's storage key is bound as AAD, so two records' ciphertexts cannot be swapped between keys
@@ -77,14 +92,16 @@ export class VaultIndex {
     await this.kv.put(key, { keyId: this.keys.keyId, sealed: base64urlEncode(sealed), v: 2, cid: entry.cid });
   }
 
-  async get(cid: string): Promise<VaultEntry | undefined> {
+  get(cid: string): Promise<VaultEntry | undefined> { return this.serial(cid, () => this.getNow(cid)); }
+
+  private async getNow(cid: string): Promise<VaultEntry | undefined> {
     const key = this.key(cid);
     const rec = await this.kv.get(key);
     if (!rec) return undefined;
     const entry = await this.open(rec, key);
     // a v1 record carries no binding: refuse one whose contents name another file (a swapped ciphertext)
     if (entry.cid !== cid) throw new Error('vault index record does not belong to this key');
-    if (rec.v !== 2) await this.add(entry).catch(() => undefined); // upgrade to v2 on first read
+    if (rec.v !== 2) await this.addNow(entry).catch(() => undefined); // upgrade to v2 on first read (already inside this entry's queue)
     return entry;
   }
 
@@ -97,7 +114,7 @@ export class VaultIndex {
     return this.keys.openJSON<VaultEntry>(bytes);
   }
 
-  async remove(cid: string): Promise<void> { await this.kv.delete(this.key(cid)); }
+  remove(cid: string): Promise<void> { return this.serial(cid, async () => { await this.kv.delete(this.key(cid)); }); }
 
   /** Number of entries sealed by this key ring. Cheap: it counts keys and decrypts nothing. */
   async count(): Promise<number> {
