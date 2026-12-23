@@ -19,7 +19,8 @@
  * ever deleted to keep "all or nothing".
  */
 
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Libp2p, PeerId, Stream } from '@libp2p/interface';
 import { lpStream } from '@libp2p/utils';
@@ -275,9 +276,14 @@ export function updateTickets<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export async function writeTickets(repoPath: string, tickets: readonly HeldTicket[]): Promise<void> {
-  const tmp = `${ticketsFile(repoPath)}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(tickets, null, 2)}\n`, { mode: 0o600 });
-  await rename(tmp, ticketsFile(repoPath));
+  const tmp = ticketsFile(repoPath) + '.' + process.pid + '.' + randomBytes(4).toString('hex') + '.tmp'; // daemon and CLI accept are separate processes; never share a temp file
+  try {
+    await writeFile(tmp, `${JSON.stringify(tickets, null, 2)}\n`, { mode: 0o600 });
+    await rename(tmp, ticketsFile(repoPath));
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 /** Keeps a verified ticket naming `delegate`; a newer ticket for the same budget replaces the older one. */
