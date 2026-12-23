@@ -8,6 +8,15 @@ const REG = '0x00000000000000000000000000000000000000b2';
 const TOKEN = '0x00000000000000000000000000000000000000c3';
 
 describe('provider bond plan', () => {
+  it('refuses an invalid margin or slash instead of planning below the minimum', () => {
+    expect(() => stakePlan(MIN - 1n, MIN, BPS, true, false, -1n)).toThrow(/marginBps/);
+    expect(() => stakePlan(MIN - 1n, MIN, BPS, true, false, -20_000n)).toThrow(/marginBps/);
+    expect(() => stakePlan(MIN, MIN, -1n, true, false)).toThrow(/slashBps/);
+    expect(() => stakePlan(MIN, MIN, 10_001n, true, false)).toThrow(/slashBps/);
+    expect(() => stakePlan(-1n, MIN, BPS, true, false)).toThrow(/stake/);
+    expect(() => stakePlan(MIN, 0n, BPS, true, false)).toThrow(/minStake/);
+    expect(stakePlan(MIN - 1n, MIN, BPS, true, false, 0n).topUp).toBe(1n);
+  });
   it('a bond at exactly the minimum is one slash from unlisting', () => {
     expect(stakePlan(MIN, MIN, BPS, true, false).state).toBe('thin');
   });

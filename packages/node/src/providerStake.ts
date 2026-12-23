@@ -45,6 +45,10 @@ export const STAKE_MARGIN_BPS = 2_500n;
 export function stakePlan(
   stake: bigint, minStake: bigint, slashBps: bigint, registered: boolean, exiting: boolean, marginBps = STAKE_MARGIN_BPS,
 ): { state: StakeState; topUp: bigint } {
+  if (stake < 0n) throw new Error('stake must not be negative');
+  if (minStake <= 0n) throw new Error('minStake must be positive');
+  if (slashBps < 0n || slashBps > 10_000n) throw new Error('slashBps must be between 0 and 10000');
+  if (marginBps < 0n) throw new Error('marginBps must not be negative');
   if (!registered) return { state: 'unregistered', topUp: 0n };
   if (exiting) return { state: 'exiting', topUp: 0n };
   const target = minStake + (minStake * marginBps) / 10_000n;
