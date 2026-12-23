@@ -79,8 +79,11 @@ export class OpfsSnapshotStore implements SnapshotStore {
     try {
       const file = await (await (await this.dir()).getFileHandle(name)).getFile();
       return file.size === 0 ? undefined : new Uint8Array(await file.arrayBuffer());
-    } catch {
-      return undefined;
+    } catch (e) {
+      // Only a missing snapshot reads as never written; a failed read must not look like one,
+      // or the caller rebuilds from empty and the next write orphans the real snapshot.
+      if ((e as { name?: string })?.name === 'NotFoundError') return undefined;
+      throw e;
     }
   }
 
