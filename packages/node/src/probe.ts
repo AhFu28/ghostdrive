@@ -43,6 +43,12 @@ export interface ProbeReport {
   readonly ok: boolean;
 }
 
+/** Browsers dial the addresses a node announces for itself, not the one an operator typed
+ *  to check it, so the secure-websocket verdict judges the announced addresses. */
+export function hasSecureWebSocket(announced: readonly string[]): boolean {
+  return announced.some((a) => /\/(wss|tls\/ws)(\/|$)/.test(a));
+}
+
 export async function probePeer(addr: string, opts: { timeoutMs?: number } = {}): Promise<ProbeReport> {
   const ma = multiaddr(addr);
   if (!/\/p2p\/[A-Za-z0-9]+$/.test(addr)) throw new Error('the address must end in /p2p/<peer id> (print it with `ghostdrive addr` on the node)');
@@ -73,8 +79,7 @@ export async function probePeer(addr: string, opts: { timeoutMs?: number } = {})
     const protocols = [...id.protocols].sort();
     const announced = id.listenAddrs.map((a) => a.toString()).sort();
     const has = (p: string): boolean => protocols.includes(p);
-    const s = addr;
-    const secureWebSocket = /\/(wss|tls\/ws)(\/|$)/.test(s);
+    const secureWebSocket = hasSecureWebSocket(announced);
     const relay = has(RELAY_HOP_PROTOCOL);
     const dht = has(DHT_PROTOCOL);
     const blocks = protocols.some((p) => p === BLOCK_PROTOCOL || p.startsWith('/ghostdrive/block/'));
