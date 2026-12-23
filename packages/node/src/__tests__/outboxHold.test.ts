@@ -28,5 +28,29 @@ describe('the outbox while outgoing actions are paused', () => {
     await outbox.tick();
     expect(sent).toEqual(['b'.repeat(32), 'a'.repeat(32)]);
     expect(await outbox.list()).toEqual([]);
+    });
   });
-});
+
+  describe('the outbox pass with a hung recipient', () => {
+    it('starts another recipient while one delivery hangs, without overtaking within a recipient', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'gd-outbox-'));
+      dirs.push(dir);
+      const started: string[] = [];
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const outbox = new Outbox(dir, { deliver: async (e: Envelope) => { started.push(e.id); if (e.id === 'a1'.repeat(32)) await gate; return { ok: true }; } } as unknown as ConstructorParameters<typeof Outbox>[1]);
+      const env = (id: string, to: string) => ({ id: id.repeat(32), to } as unknown as Envelope);
+      await outbox.enqueue(env('a1', 'alice'), Date.now());
+      await outbox.enqueue(env('a2', 'alice'), Date.now());
+      await outbox.enqueue(env('b1', 'bob'), Date.now());
+      const ticking = outbox.tick();
+      for (let i = 0; i < 100 && !started.includes('b1'.repeat(32)); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(started).toContain('b1'.repeat(32)); // bob is not held behind alice's hung delivery
+      expect(started).not.toContain('a2'.repeat(32)); // alice's second message does not overtake her first
+      release();
+      const results = await ticking;
+      expect(results['a1'.repeat(32)]?.ok).toBe(true);
+      expect(results['a2'.repeat(32)]?.ok).toBe(true);
+      expect(results['b1'.repeat(32)]?.ok).toBe(true);
+    });
+  });

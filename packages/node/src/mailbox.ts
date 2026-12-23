@@ -189,19 +189,31 @@ export class Outbox {
     const held = this.held ? await this.held().catch(() => true) : false;
     {
       const now = Date.now();
-      for (const [id, item] of await readAll<OutboxItem>(this.dir)) {
-        if (item.nextTry > now || (held && item.byAgent)) continue;
-        if (now - item.createdAt > OUTBOX_TTL_MS) { await rm(join(this.dir, `${id}.json`)).catch(() => undefined); continue; }
-        const r = await this.messenger.deliver(item.envelope);
-        results[id] = r;
-        if (r.ok || r.reason === 'refused') { await rm(join(this.dir, `${id}.json`)).catch(() => undefined); continue; }
-        const attempts = item.attempts + 1;
-        const wait = BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length) - 1] ?? 3600_000;
-        const next: OutboxItem = { ...item, attempts, nextTry: Date.now() + wait, ...(r.detail ? { lastError: r.detail } : {}) };
-        await writeAtomic(join(this.dir, `${id}.json`), JSON.stringify(next));
-      }
-    }
-    return results;
+      const due = [...(await readAll<OutboxItem>(this.dir))].filter(([, item]) => item.nextTry <= now).sort((a, b) => a[1].nextTry - b[1].nextTry);
+      // Group by recipient: up to 4 recipients deliver concurrently, sequential
+      // within a recipient, so one unreachable recipient (a dead deliver can
+      // cost minutes) holds up only its own messages, never everyone else's,
+      // and a later message never overtakes an earlier one to the same person.
+      const groups = new Map<string, typeof due>();
+      for (const entry of due) { const g = groups.get(entry[1].envelope.to); if (g) g.push(entry); else groups.set(entry[1].envelope.to, [entry]); }
+      const queue = [...groups.values()];
+      const worker = async (): Promise<void> => {
+        for (let group = queue.shift(); group; group = queue.shift()) {
+          for (const [id, item] of group) {
+          if (item.nextTry > now || (held && item.byAgent)) continue;
+          if (now - item.createdAt > OUTBOX_TTL_MS) { await rm(join(this.dir, `${id}.json`)).catch(() => undefined); continue; }
+          const r = await this.messenger.deliver(item.envelope);
+          results[id] = r;
+          if (r.ok || r.reason === 'refused') { await rm(join(this.dir, `${id}.json`)).catch(() => undefined); continue; }
+          const attempts = item.attempts + 1;
+          const wait = BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length) - 1] ?? 3600_000;
+          const next: OutboxItem = { ...item, attempts, nextTry: Date.now() + wait, ...(r.detail ? { lastError: r.detail } : {}) };
+          await writeAtomic(join(this.dir, id + '.json'), JSON.stringify(next));
+          }
+        }
+      };
+      await Promise.allSettled(Array.from({ length: Math.min(4, queue.length) }, () => worker()));
+      return results;
   }
 
   start(everyMs = 30_000): void {
