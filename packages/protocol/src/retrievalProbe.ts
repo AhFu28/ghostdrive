@@ -62,6 +62,7 @@ const DAY_MS = 86_400_000;
 export const probeDay = (t: number): number => Math.floor(t / DAY_MS);
 
 export function latencyBucket(ms: number): number {
+  if (!Number.isFinite(ms) || ms < 0) throw new RangeError('latency ms must be a finite, non-negative measurement');
   const i = LATENCY_BUCKETS.findIndex((b) => ms <= b);
   return i === -1 ? LATENCY_BUCKETS.length : i;
 }
