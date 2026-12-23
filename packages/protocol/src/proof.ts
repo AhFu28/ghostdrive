@@ -27,6 +27,8 @@ export interface StorageProof {
 }
 
 export function createChallenge(cid: string, blockSize?: number, sampleLength = 4096): StorageChallenge {
+  if (blockSize !== undefined && (!Number.isSafeInteger(blockSize) || blockSize <= 0)) throw new RangeError('createChallenge: blockSize must be a positive integer');
+  if (!Number.isSafeInteger(sampleLength) || sampleLength <= 0) throw new RangeError('createChallenge: sampleLength must be a positive integer');
   parseCID(cid);
   const length = blockSize === undefined ? sampleLength : Math.max(1, Math.min(sampleLength, blockSize));
   const maxOffset = blockSize === undefined ? 0 : Math.max(0, blockSize - length);
