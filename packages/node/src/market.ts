@@ -194,14 +194,19 @@ export async function readReputation(client: PublicClient, escrow: Address, from
   let from = fromBlock ?? (latest > REPUTATION_WINDOW_BLOCKS ? latest - REPUTATION_WINDOW_BLOCKS : 0n);
   const logs: Awaited<ReturnType<typeof client.getContractEvents<typeof ESCROW_EVENTS_ABI>>> = [];
   let step = chunk;
+  let successes = 0;
   while (from <= latest) {
     const to = from + step - 1n > latest ? latest : from + step - 1n;
     try {
       logs.push(...await client.getContractEvents({ address: escrow, abi: ESCROW_EVENTS_ABI, fromBlock: from, toBlock: to }));
       from = to + 1n;
+        // Grow back toward the initial chunk after 8 straight successes: one
+        // transient refusal must not lock the whole window to the reduced size.
+        successes += 1;
+        if (successes >= 8) { successes = 0; if (step < chunk) step = step * 2n > chunk ? chunk : step * 2n; }
     } catch (err) {
       if (step <= 100n) throw err;
-      step /= 2n;
+      successes = 0; step /= 2n;
     }
   }
   const providerOf = new Map<bigint, string>();

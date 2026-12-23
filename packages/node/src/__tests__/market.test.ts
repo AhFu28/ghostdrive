@@ -140,6 +140,25 @@ describe('readReputation on a public RPC', () => {
     for (let i = 1; i < ranges.length; i++) expect(ranges[i]![0]).toBe(ranges[i - 1]![1] + 1n);
   });
 
+  it('grows the chunk back after a transient refusal instead of crawling at the reduced size', async () => {
+    const ranges: [bigint, bigint][] = [];
+    let calls = 0;
+    const client = {
+      getBlockNumber: async () => 199_999n,
+      getContractEvents: async (a: { fromBlock: bigint; toBlock: bigint }) => {
+        calls += 1;
+        if (calls === 1) throw new Error('rate limited'); // one transient refusal on the first 10,000-block chunk
+        ranges.push([a.fromBlock, a.toBlock]);
+        return [];
+      },
+    };
+    await readReputation(client as never, '0x0000000000000000000000000000000000000001', 0n);
+    expect(calls).toBe(25); // 1 refusal + 8 chunks of 5,000 + 16 chunks of 10,000; main: 41
+    expect(ranges[0]?.[0]).toBe(0n);
+    expect(ranges.at(-1)?.[1]).toBe(199_999n);
+    for (let i = 1; i < ranges.length; i++) expect(ranges[i]?.[0]).toBe((ranges[i - 1]?.[1] ?? 0n) + 1n);
+  });
+
   it('gives up below 100 blocks per chunk', async () => {
     const client = { getBlockNumber: async () => 1_000n, getContractEvents: async () => { throw new Error('no'); } };
     await expect(readReputation(client as never, '0x0000000000000000000000000000000000000001', 0n)).rejects.toThrow('no');
