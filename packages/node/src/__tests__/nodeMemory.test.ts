@@ -92,4 +92,31 @@ describe('memory on the node', () => {
     const off = await fetch(`${apiUrl}/v1/search`, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: 'x' }) });
     expect(off.status).toBe(503);
   }, 30_000);
-});
+
+    it('queues at most one more pass however often reindex is called during one', async () => {
+      const keys = await KeyRing.fromSeed(new Uint8Array(32).fill(9));
+      const blocks = new MemoryBlockstore();
+      const docs = new DocStore(blocks, keys);
+      const store = new MemorySnapshotStore();
+      await docs.change<Notes>('notes:v1', (d) => { d.n1 = { title: 'Lease', body: 'the lease renews in March', created: 1, updated: 2 }; });
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let embeds = 0;
+      const gated: Embedder = {
+        async embed(texts, kind) {
+          embeds += 1;
+          if (embeds === 1) await gate; // first pass blocks inside its first embed
+          return fake.embed(texts, kind);
+        },
+      };
+      let lists = 0;
+      const memory = new NodeMemory({ keys, docs, reader: node.reader, listFiles: async () => { lists += 1; return []; }, store, embedder: gated, settleMs: 50 });
+      const first = memory.reindex();
+      while (embeds === 0) await wait(5);
+      const queued = [memory.reindex(), memory.reindex(), memory.reindex(), memory.reindex(), memory.reindex()];
+      release();
+      await Promise.all([first, ...queued]);
+      expect(lists).toBe(2); // the blocked pass plus exactly one queued pass, not six
+      await memory.stop();
+    });
+  });

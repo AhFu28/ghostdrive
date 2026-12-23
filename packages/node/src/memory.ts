@@ -93,6 +93,7 @@ export class NodeMemory {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private off: (() => void) | null = null;
   private running: Promise<void> = Promise.resolve();
+  private queued: Promise<void> | null = null;
   private dirty = false;
 
   constructor(private readonly opts: NodeMemoryOptions) {}
@@ -152,8 +153,14 @@ export class NodeMemory {
 
   /** Embeds what changed since the last pass and drops what is gone. Serialised; a call during a pass queues one more. */
   reindex(): Promise<void> {
-    this.running = this.running.then(() => this.pass()).catch((err: unknown) => { this.stats.error = err instanceof Error ? err.message : String(err); });
-    return this.running;
+    // At most one queued pass: calls during a pass share it (it reads the
+    // documents when it starts, so it is as fresh as a later call's pass).
+    if (this.queued) return this.queued;
+    this.queued = this.running
+      .then(() => { this.queued = null; return this.pass(); })
+      .catch((err: unknown) => { this.stats.error = err instanceof Error ? err.message : String(err); });
+    this.running = this.queued;
+    return this.queued;
   }
 
   private async pass(): Promise<void> {
