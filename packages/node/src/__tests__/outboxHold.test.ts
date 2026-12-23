@@ -40,10 +40,11 @@ describe('the outbox while outgoing actions are paused', () => {
       const gate = new Promise<void>((resolve) => { release = resolve; });
       const outbox = new Outbox(dir, { deliver: async (e: Envelope) => { started.push(e.id); if (e.id === 'a1'.repeat(32)) await gate; return { ok: true }; } } as unknown as ConstructorParameters<typeof Outbox>[1]);
       const env = (id: string, to: string) => ({ id: id.repeat(32), to } as unknown as Envelope);
-      await outbox.enqueue(env('a1', 'alice'), Date.now());
-      await outbox.enqueue(env('a2', 'alice'), Date.now());
-      await outbox.enqueue(env('b1', 'bob'), Date.now());
-      const ticking = outbox.tick();
+      await outbox.enqueue(env('a1', 'alice'), Date.now() + 50);
+      await outbox.enqueue(env('a2', 'alice'), Date.now() + 50);
+      await outbox.enqueue(env('b1', 'bob'), Date.now() + 50);
+      await new Promise((resolve) => setTimeout(resolve, 75)); // all three become due; enqueue alone must not start the pass
+        const ticking = outbox.tick();
       for (let i = 0; i < 100 && !started.includes('b1'.repeat(32)); i++) await new Promise((resolve) => setTimeout(resolve, 5));
       expect(started).toContain('b1'.repeat(32)); // bob is not held behind alice's hung delivery
       expect(started).not.toContain('a2'.repeat(32)); // alice's second message does not overtake her first

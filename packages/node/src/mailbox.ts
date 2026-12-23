@@ -215,6 +215,7 @@ export class Outbox {
       await Promise.allSettled(Array.from({ length: Math.min(4, queue.length) }, () => worker()));
       return results;
   }
+  }
 
   start(everyMs = 30_000): void {
     void this.tick();
