@@ -36,7 +36,7 @@ import { describe, expect, it, vi } from 'vitest';
     it('asks every provider at once, takes answers in provider order, cancels the rest', async () => {
       const peers = ['peer-a', 'peer-b', 'peer-c'].map((name) => ({ name, ...gatedProvider() }));
       const signals = new Map<string, AbortSignal>();
-      openStream.mockImplementation(async (_node: unknown, peer: string, _protocol: string, signal: AbortSignal) => {
+      openStream.mockImplementation(async (_node: unknown, peer: string, _protocol: string, { signal }: { signal: AbortSignal }) => {
         signals.set(peer, signal);
         return peers.find((p) => p.name === peer)!.stream;
       });
