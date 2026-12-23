@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { MemoryBlockstore, PIN_TIERS } from '@ghostdrive/protocol';
 import { GhostNode } from '../host.js';
 import { adoptNewSets, readOwnerConfig, writeOwnerConfig } from '../owner.js';
-import { PinRequestError, createPin as createPinOn, listPins, quoteForCap as quoteOn, repairAllowsSameSubnet, testEpochSeconds, unpin } from '../pins.js';
+import { PinRequestError, createPin as createPinOn, keptSchedule, listPins, quoteForCap as quoteOn, repairAllowsSameSubnet, testEpochSeconds, unpin } from '../pins.js';
 import { clearTokenMetaCache, type TokenReader } from '../tokenMeta.js';
 
 const nodes: GhostNode[] = [];
@@ -24,6 +24,21 @@ let token = chainToken(18, 'tDRIVE');
 const quoteForCap = (...a: Parameters<typeof quoteOn>) => quoteOn(a[0], a[1], a[2], a[3] ?? token);
 const createPin = (...a: Parameters<typeof createPinOn>) => createPinOn(a[0], a[1], a[2], a[3] ?? token);
 beforeEach(() => { clearTokenMetaCache(); token = chainToken(18, 'tDRIVE'); });
+
+describe('keptSchedule with unusable stored terms', () => {
+  const next = { epochs: 10n, epochBlocks: 100n, pricePerGiBEpoch: 1000n, stake: 0n, challenges: 8, token: '0x0', decimals: 18 };
+  const old = { epochs: 5n, epochBlocks: 50n, pricePerGiBEpoch: 1n, stake: 0n, challenges: 4, token: '0x0', decimals: 18 };
+
+  it('takes the new schedule whole when the stored one cannot run', () => {
+    expect(keptSchedule({ ...old, epochBlocks: 0n }, next)).toEqual(next);
+    expect(keptSchedule({ ...old, epochBlocks: -3600n }, next)).toEqual(next);
+    expect(keptSchedule({ ...old, challenges: 0 }, next)).toEqual(next);
+  });
+
+  it('still rescales a valid stored schedule exactly', () => {
+    expect(keptSchedule(old, next)).toEqual({ ...next, epochBlocks: 50n, challenges: 4, epochs: 20n, pricePerGiBEpoch: 500n });
+  });
+});
 
 const HOT = ['0x32e76cf56a0b42876aad04d5121740806f820220', '0xdc113bff82f04021b615a5d4503dc171f5fdc0b9', '0xe79e8668265c2a4814b0c5430bbffdde006e2c77'];
 
