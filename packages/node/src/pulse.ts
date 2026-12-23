@@ -19,6 +19,7 @@ export const ONLINE_WINDOW_MS = 2 * 60_000;
 const MAX_BODY = 1024;
 const PER_ADDRESS_PER_HOUR = 12;
 const MAX_TICKETS = 2_000_000;
+const MAX_SEEN_PEERS = 10_000;
 
 /**
  * joins.json: the members from before joins.log, read only. `hours`: new members per UTC hour ('YYYY-MM-DDTHH'), the last
@@ -85,7 +86,12 @@ export class Pulse {
         this.hour(ms);
       }
     } catch { /* no member since */ }
-    this.o.libp2p.addEventListener('connection:close', (e) => { this.seen.set(e.detail.remotePeer.toString(), this.now()); });
+    this.o.libp2p.addEventListener('connection:close', (e) => {
+      const id = e.detail.remotePeer.toString();
+      this.seen.delete(id); // Map order = last disconnect, so eviction drops the oldest
+      this.seen.set(id, this.now());
+      if (this.seen.size > MAX_SEEN_PEERS) this.seen.delete(this.seen.keys().next().value as string);
+    });
     this.server = createServer((req, res) => { void this.handle(req, res); });
     await new Promise<void>((resolve, reject) => {
       this.server!.once('error', reject);

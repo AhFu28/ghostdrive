@@ -54,7 +54,17 @@ describe('pulse', () => {
     await pulse.stop();
   });
 
-  it('counts each ticket once, by method and day, keeps them across restarts, and limits an address', async () => {
+  it('caps the recently-seen peer memory at 10,000', async () => {
+    const t = 1_000_000;
+    const f = fakeLibp2p([]);
+    const pulse = new Pulse({ libp2p: f.lp, dir, port: 0, nodeProtocol: NODE, now: () => t });
+    await pulse.start();
+    for (let i = 0; i < 10_001; i++) f.close('peer-' + i);
+    expect((await pulse.stats()).online).toBe(10_000);
+    await pulse.stop();
+});
+
+it('counts each ticket once, by method and day, keeps them across restarts, and limits an address', async () => {
     const t = Date.parse('2026-11-06T10:00:00Z');
     const f = fakeLibp2p([]);
     const opts = { libp2p: f.lp, dir, port: 0, nodeProtocol: NODE, now: () => t };
