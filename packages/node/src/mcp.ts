@@ -196,7 +196,7 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
 
   server.registerTool('ghostdrive_list', {
     title: 'List files',
-    description: 'Files stored on this node (with backup on: everything added here, in the vault too), newest first, with their read capabilities. "query" filters by name (case-insensitive substring).',
+    description: 'Files stored on this node (with backup on: everything added here, in the vault too), newest first, with their read capabilities. "query" filters by name (case-insensitive substring). The reply\'s "matched" is how many files the query matched before "limit" cut the page, "count" is how many are in this reply, and "total" is every file on the node.',
     inputSchema: {
       query: z.string().max(200).optional(),
       limit: z.number().int().min(1).max(500).optional().describe('Default 50'),
