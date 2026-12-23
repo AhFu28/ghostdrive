@@ -157,8 +157,11 @@ export const tokenSpendId = (t: StorageToken): string => `tok:${b64uEncode(sha25
 
 // ── requests ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const signStorageIssue = (id: Signer, key: TokenKey, blinded: readonly string[], at = Date.now()): Promise<StorageIssue> =>
-  signObject(id, 'storage_issue', { v: 1, at: Math.floor(at), key: tokenKeyId(key), blinded: [...blinded] });
+export const signStorageIssue = async (id: Signer, key: TokenKey, blinded: readonly string[], at = Date.now()): Promise<StorageIssue> => {
+  if (!Array.isArray(blinded) || blinded.length < 1 || blinded.length > TOKEN_BATCH_MAX) throw new Error('ask for 1 to ' + TOKEN_BATCH_MAX + ' tokens at a time');
+  if (new Set(blinded).size !== blinded.length) throw new Error('the same blinded token is asked for twice in one issue');
+  return signObject(id, 'storage_issue', { v: 1, at: Math.floor(at), key: tokenKeyId(key), blinded: [...blinded] });
+};
 
 export const signStorageRedeem = (account: Signer, tokens: readonly StorageToken[], at = Date.now()): Promise<StorageRedeem> =>
   signObject(account, 'storage_redeem', { v: 1, at: Math.floor(at), tokens: tokens.map((t) => ({ nonce: t.nonce, sig: t.sig })) });
