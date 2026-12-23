@@ -133,11 +133,26 @@ export class IDBTable<T> {
   async get(key: string): Promise<T | undefined> {
     return requestToPromise((await this.tx('readonly')).get(key)) as Promise<T | undefined>;
   }
+
+  // Resolve only when the transaction commits: a request can succeed and the
+  // transaction still abort afterwards, which would silently lose the write.
+  private async write(run: (store: IDBObjectStore) => IDBRequest<unknown>): Promise<void> {
+    const transaction = (await this.db).transaction(this.store, 'readwrite');
+    const request = run(transaction.objectStore(this.store));
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? request.error ?? new Error('IndexedDB transaction failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? request.error ?? new Error('IndexedDB transaction aborted'));
+    });
+  }
+
   async put(key: string, value: T): Promise<void> {
-    await requestToPromise((await this.tx('readwrite')).put(value, key));
+    await this.write((store) => store.put(value, key));
   }
   async delete(key: string): Promise<void> {
-    await requestToPromise((await this.tx('readwrite')).delete(key));
+    await this.write((store) => store.delete(key));
   }
   async has(key: string): Promise<boolean> {
     return (await requestToPromise((await this.tx('readonly')).count(key))) > 0;
