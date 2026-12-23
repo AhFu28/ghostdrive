@@ -258,7 +258,8 @@ export async function withOwnerLock<T>(repoPath: string, fn: () => Promise<T>): 
         await new Promise((r) => setTimeout(r, 25 + Math.floor(Math.random() * 50)));
       }
     }
-    renew = setInterval(() => { void utimes(lock, new Date(), new Date()).catch(() => undefined); }, OWNER_LOCK.renewMs);
+    // Renew only our own lock: a holder displaced by a stale takeover must not keep its successor's lock looking alive.
+      renew = setInterval(() => { void (async () => { if (await ours()) await utimes(lock, new Date(), new Date()); })().catch(() => undefined); }, OWNER_LOCK.renewMs);
     renew.unref();
     try { return await fn(); } finally {
       if (renew) clearInterval(renew);
