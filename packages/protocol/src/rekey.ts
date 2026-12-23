@@ -40,7 +40,7 @@ export async function rekeyVault(opts: RekeyOptions): Promise<RekeyReport> {
   const source = new VaultIndex(opts.kv, opts.from);
   const target = new VaultIndex(opts.kv, opts.to);
   const entries = await source.list();
-  const ids = opts.docs?.ids ?? [];
+  const ids = [...new Set(opts.docs?.ids ?? [])]; // the same id twice would move and report one document twice
   const total = entries.length + ids.length;
   let done = 0;
 

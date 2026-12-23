@@ -72,4 +72,16 @@ describe('rekeyVault', () => {
     const { kv, from } = await setup();
     await expect(rekeyVault({ from, to: from, kv })).rejects.toThrow(/same/);
   });
+
+    it('moves each document once when its id is listed twice', async () => {
+    const { kv, from, to, docs } = await setup();
+    const oldDocs = docs(from);
+    const newDocs = docs(to);
+    await oldDocs.change<Notes>('notes:v1', (d) => { d.a = { title: 'one', body: 'first' }; });
+    const progress: Array<{ done: number; total: number }> = [];
+    const report = await rekeyVault({ from, to, kv, docs: { from: oldDocs, to: newDocs, ids: ['notes:v1', 'notes:v1', 'missing:v1', 'missing:v1'] }, onProgress: (done, total) => progress.push({ done, total }) });
+    expect(report.documents).toEqual(['notes:v1']);
+    expect(report.failed.map((f) => f.docId)).toEqual(['missing:v1']);
+    expect(progress).toEqual([{ done: 1, total: 2 }, { done: 2, total: 2 }]);
+  });
 });
