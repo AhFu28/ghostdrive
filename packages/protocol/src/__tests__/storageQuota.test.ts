@@ -94,13 +94,13 @@ describe('buying space', () => {
     expect(() => quoteStorage('hot', 1e9, 0)).toThrow();
   });
 
-  it('a Ghost ID signs what it buys; the broker refuses a plan outside the limits', async () => {
+  it('a Ghost ID signs what it buys; the signer refuses a plan outside the limits', async () => {
     const id = await Identity.fromSeed(seed(4));
     const now = 1_800_000_000_000;
     expect(await storageRequestProblem(await signStorageBuy(id, { tier: 'hot', bytes: 1e9, months: 1 }, now), 'storage_buy', now)).toBeNull();
-    expect(await storageRequestProblem(await signStorageBuy(id, { tier: 'hot', bytes: 1e6, months: 1 }, now), 'storage_buy', now)).toMatch(/100 MB/);
-    expect(await storageRequestProblem(await signStorageBuy(id, { tier: 'cold', bytes: 1e9, months: 40 }, now), 'storage_buy', now)).toMatch(/months/);
-    expect(await storageRequestProblem(await signStorageBuy(id, { tier: 'warm' as never, bytes: 1e9, months: 1 }, now), 'storage_buy', now)).toMatch(/tier/);
+    await expect(signStorageBuy(id, { tier: 'hot', bytes: 1e6, months: 1 }, now)).rejects.toThrow(/100 MB/);
+    await expect(signStorageBuy(id, { tier: 'cold', bytes: 1e9, months: 40 }, now)).rejects.toThrow(/months/);
+    await expect(signStorageBuy(id, { tier: 'warm' as never, bytes: 1e9, months: 1 }, now)).rejects.toThrow(/tier/);
   });
 
   it('bought hot space holds anything, bought cold space only cold blocks, and both end when their term does', () => {
