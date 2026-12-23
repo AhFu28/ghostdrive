@@ -23,4 +23,16 @@ describe('reaching a relayed peer directly after first contact', () => {
     const direct = node([{ limits: undefined }], ['/webrtc']);
     expect(upgradeDirect(direct, { toString: () => 'other' } as never, 1_000)).toBe(false);
   });
+
+  it('refuses an invalid clock without recording it, and a future stamp is stale', () => {
+    const n = node([{ limits: { bytes: 1 } }], ['/webrtc']);
+    const p = (id: string) => ({ toString: () => id }) as never;
+    for (const [i, bad] of [NaN, Infinity, -1].entries()) {
+      expect(upgradeDirect(n, p('bad' + i), bad)).toBe(false);
+      expect(upgradeDirect(n, p('bad' + i), 1_000)).toBe(true);
+    }
+    expect(upgradeDirect(n, p('stepped'), 100_000)).toBe(true);
+    expect(upgradeDirect(n, p('stepped'), 1_000)).toBe(true);
+    expect(upgradeDirect(n, p('stepped'), 2_000)).toBe(false);
+  });
 });

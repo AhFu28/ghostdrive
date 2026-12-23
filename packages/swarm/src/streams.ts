@@ -25,9 +25,10 @@ const UPGRADE_EVERY_MS = 5 * 60_000;
  * keeps working meanwhile; the next stream takes the direct one when it exists (openStream prefers unlimited).
  */
 export function upgradeDirect(node: Libp2p, peer: PeerId, now = Date.now()): boolean {
+  if (!Number.isFinite(now) || now < 0) return false; // an invalid clock must not be recorded: NaN would kill the retry limit, a future stamp would lock the peer out
   const id = peer.toString();
   const tried = upgradeTried.get(id);
-  if (tried !== undefined && now - tried < UPGRADE_EVERY_MS) return false;
+  if (tried !== undefined && tried <= now && now - tried < UPGRADE_EVERY_MS) return false; // a future stamp (clock stepped back) is stale, not a lockout
   if (node.getConnections(peer).some((c) => c.status === 'open' && c.limits == null)) return false;
   upgradeTried.set(id, now);
   void node.peerStore.get(peer).then((p) => {
