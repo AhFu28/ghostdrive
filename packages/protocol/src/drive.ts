@@ -68,12 +68,18 @@ export class DriveError extends Error {
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>, order?: readonly number[]): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
+  let failed = false; // after the first failure no worker starts another item; in-flight work finishes
   const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
     for (;;) {
       const n = next++;
-      if (n >= items.length) return;
+      if (failed || n >= items.length) return;
       const i = order ? order[n]! : n;
-      out[i] = await fn(items[i] as T, i);
+      try {
+          out[i] = await fn(items[i] as T, i);
+        } catch (e) {
+          failed = true;
+          throw e;
+        }
     }
   });
   await Promise.all(workers);
@@ -100,9 +106,11 @@ async function* listSource<T>(items: readonly T[]): AsyncGenerator<T> {
 async function mapLimitStream<T, R>(items: AsyncIterable<T>, limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
   const inflight: Promise<R>[] = [];
+  let failed = false; // stop starting pieces after the first failure; already-started stores finish
   for await (const item of items) {
+    if (failed) break;
     const p = fn(item);
-    p.catch(() => undefined); // awaited in order below; this only keeps an early failure from being "unhandled"
+    p.catch(() => { failed = true; }); // awaited in order below; this only keeps an early failure from being "unhandled"
     inflight.push(p);
     if (inflight.length >= Math.max(1, limit)) out.push(await (inflight.shift() as Promise<R>));
   }
@@ -185,10 +193,11 @@ export async function* readFileStream(store: Blockstore, cap: ReadCap | string, 
   const hash = createSha256();
   const inflight: Promise<Uint8Array>[] = [];
   let next = 0;
+  let failed = false; // after the first failure no worker starts another item; in-flight work finishes
   const fill = (): void => {
     while (inflight.length < ahead && next < refs.length) {
       const p = fetchPiece(refs[next++] as ChunkRef);
-      p.catch(() => undefined); // awaited in order below
+      p.catch(() => { failed = true; }); // awaited in order below
       inflight.push(p);
     }
   };
