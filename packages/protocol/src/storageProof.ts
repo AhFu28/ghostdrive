@@ -203,10 +203,36 @@ export const drandBeacon = (drandSignature: Uint8Array): Promise<Uint8Array> => 
  * Fetches the quicknet signature of `round` from public relays. The bytes are not trusted here: StorageEscrow
  * verifies them on-chain, and a wrong signature only makes the proof transaction revert.
  */
-export async function fetchDrandSignature(
-  round: bigint | number, opts: { relays?: readonly string[]; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
-): Promise<Uint8Array> {
-  const relays = opts.relays ?? DRAND_QUICKNET.relays;
+/** A round's signature is immutable once published: cache the fetch promise
+   * per round + relay list (bounded FIFO), so concurrent deals in one tick
+   * share one request. Failures are evicted, never cached. */
+  const drandSignatureCache = new Map<string, Promise<Uint8Array>>();
+
+  export async function fetchDrandSignature(
+    round: bigint | number, opts: { relays?: readonly string[]; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  ): Promise<Uint8Array> {
+    const relays = opts.relays ?? DRAND_QUICKNET.relays;
+    const key = String(round) + '|' + relays.join(',');
+    let cached = drandSignatureCache.get(key);
+    if (!cached) {
+      cached = fetchDrandSignatureUncached(round, relays, opts);
+      drandSignatureCache.set(key, cached);
+      if (drandSignatureCache.size > 16) {
+        const oldest = drandSignatureCache.keys().next().value;
+        if (oldest !== undefined) drandSignatureCache.delete(oldest);
+      }
+      cached.catch(() => {
+        if (drandSignatureCache.get(key) === cached) drandSignatureCache.delete(key);
+      });
+    }
+    return (await cached).slice(); // copy: callers must not mutate the cached bytes
+  }
+
+  async function fetchDrandSignatureUncached(
+    round: bigint | number,
+    relays: readonly string[],
+    opts: { fetchImpl?: typeof fetch; timeoutMs?: number },
+  ): Promise<Uint8Array> {
   const fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
   let last: unknown = new Error('no relays');
   for (const relay of relays) {

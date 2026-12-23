@@ -135,5 +135,33 @@ describe('drand beacon helpers', () => {
     expect(calls.map((u) => u.split('/')[2])).toEqual(['down', 'liar', 'ok']);
     expect(calls[2]).toContain(`/${DRAND_QUICKNET.chainHash}/public/7`);
     await expect(fetchDrandSignature(7n, { relays: ['https://down'], fetchImpl })).rejects.toThrow(/503/);
+    });
+
+    it('caches a round signature: concurrent and repeat calls share one fetch, failures are not cached', async () => {
+      const sigHex = 'cd'.repeat(48);
+      let calls = 0;
+      let fail = false;
+      const fetchImpl = (async (url: string) => {
+        calls++;
+        if (fail) return new Response('', { status: 503 });
+        return Response.json({ round: Number(url.split('/').pop()), signature: sigHex });
+      }) as unknown as typeof fetch;
+      const opts = { relays: ['https://cache-test'], fetchImpl };
+      const [a, b] = await Promise.all([fetchDrandSignature(424242n, opts), fetchDrandSignature(424242n, opts)]);
+      const c = await fetchDrandSignature(424242n, opts);
+      expect(calls).toBe(1); // main fetches three times
+      expect(toHex(a)).toBe(sigHex);
+      expect(b).toEqual(a);
+      expect(c).toEqual(a);
+      a[0] = 0; // returned bytes are a copy, not the cached array
+      expect((await fetchDrandSignature(424242n, opts))[0]).not.toBe(0);
+      expect(calls).toBe(1);
+      await fetchDrandSignature(424243n, opts); // a different round fetches again
+      expect(calls).toBe(2);
+      fail = true;
+      await expect(fetchDrandSignature(424244n, opts)).rejects.toThrow(/503/);
+      fail = false;
+      await fetchDrandSignature(424244n, opts); // the failure was not cached
+      expect(calls).toBe(4);
+    });
   });
-});
