@@ -48,8 +48,11 @@ export const signStoragePut = (id: Signer, blocks: readonly { cid: string; size:
 /** The tier a put asks for; requests signed before tiers existed are hot. */
 export const putTier = (p: StoragePut): StorageTier => (p.body.tier === 'cold' ? 'cold' : 'hot');
 
-export const signStorageDrop = (id: Signer, cids: readonly string[], at = Date.now()): Promise<StorageDrop> =>
-  signObject(id, 'storage_drop', { v: 1, at: Math.floor(at), cids: [...cids] });
+export const signStorageDrop = async (id: Signer, cids: readonly string[], at = Date.now()): Promise<StorageDrop> => {
+  if (!Array.isArray(cids) || cids.length === 0 || cids.length > STORAGE_BATCH_MAX) throw new Error('a drop names 1 to ' + STORAGE_BATCH_MAX + ' CIDs');
+  if (!cids.every((cid) => isCID(cid))) throw new Error('a dropped CID is malformed');
+  return signObject(id, 'storage_drop', { v: 1, at: Math.floor(at), cids: [...cids] });
+};
 
 export const signStorageBuy = (id: Signer, plan: { tier: StorageTier; bytes: number; months: number }, at = Date.now()): Promise<StorageBuy> =>
   signObject(id, 'storage_buy', { v: 1, at: Math.floor(at), tier: plan.tier, bytes: plan.bytes, months: plan.months });
