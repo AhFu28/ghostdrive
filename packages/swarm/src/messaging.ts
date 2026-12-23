@@ -145,9 +145,9 @@ export class Messenger {
   }
 
   /** Asks one peer who it receives for. Null when it does not answer or the record does not verify. */
-  async identityFrom(peerOrId: PeerId | string): Promise<IdentityRecord | null> {
+  async identityFrom(peerOrId: PeerId | string, callerSignal?: AbortSignal): Promise<IdentityRecord | null> {
     const peer = typeof peerOrId === 'string' ? peerIdFromString(peerOrId) : peerOrId;
-    const signal = AbortSignal.timeout(10_000);
+    const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
     let stream: Stream | undefined;
     try {
       stream = await openStream(this.node, peer, IDENTITY_PROTOCOL, { signal });
@@ -164,12 +164,24 @@ export class Messenger {
 
   /** Who is this Ghost ID: its current signed record from any peer that receives for it. */
   async lookup(ghostId: string): Promise<IdentityRecord | null> {
-    for (const peer of await this.providers(ghostId)) {
-      const rec = await this.identityFrom(peer);
-      if (rec && rec.ghostId.toLowerCase() === ghostId.toLowerCase()) return rec;
+      const peers = await this.providers(ghostId);
+      // Ask every provider at once: anyone can provide the rendezvous CID, so a dead or
+      // impostor peer ahead of the real one would otherwise burn its full 10-second
+      // timeout before the next is even asked. Answers are still taken in provider
+      // order, so the winning record is the one the sequential loop would have
+      // returned; the rest are cancelled once it is found (or none matches).
+      const ctl = new AbortController();
+      const pending = peers.map((peer) => this.identityFrom(peer, ctl.signal));
+      try {
+        for (const ask of pending) {
+          const rec = await ask;
+          if (rec && rec.ghostId.toLowerCase() === ghostId.toLowerCase()) return rec;
+        }
+        return null;
+      } finally {
+        ctl.abort();
+      }
     }
-    return null;
-  }
 
   /** Hands the envelope to one peer. */
   async deliverTo(peerOrId: PeerId | string, env: Envelope): Promise<DeliveryResult> {
