@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PIN_TIERS, PinError, quotePin, tierLayout, tierProviders } from '../pinning.js';
+import { PIN_TIERS, PinError, baseUnitsToTokens, formatTokenUnits, quotePin, tokenBaseUnits, tierLayout, tierProviders } from '../pinning.js';
 import { challengesForShard } from '../unlinkable.js';
 
 const GiB = 1024 ** 3;
@@ -21,6 +21,15 @@ describe('pinning tiers', () => {
     expect(PIN_TIERS.local.usdPerTiBMonth).toBe(0);
   });
 
+    it('token unit formatting refuses a decimals value that is not a token decimals', () => {
+    for (const decimals of [-1, 37, 1.5, NaN, Infinity]) {
+      expect(() => formatTokenUnits(1n, decimals)).toThrow(/decimals/);
+      expect(() => baseUnitsToTokens(1n, decimals)).toThrow(/decimals/);
+      expect(() => tokenBaseUnits(1, decimals)).toThrow(/decimals/);
+    }
+    expect(formatTokenUnits(1500000n, 6)).toBe('1.5');
+    expect(baseUnitsToTokens(1500000n, 6)).toBe(1.5);
+  });
   it('a large file is billed at the list price (redundancy included)', () => {
     for (const tier of ['cold', 'hot'] as const) {
       const q = quotePin({ tier, bytes: 10 * TiB, blocks: 80_000, months: 1, tokenUsd: 1 });

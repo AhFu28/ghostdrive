@@ -98,7 +98,12 @@ export interface PinQuote {
  * to 12 fractional digits: the amount is first scaled to pico-tokens as an integer, then moved to the
  * token's own scale in bigint, so 6- and 18-decimal tokens get the same price in tokens.
  */
+function checkDecimals(decimals: number): void {
+  if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 36) throw new PinError('pin: token decimals are an integer from 0 to 36');
+}
+
 export function tokenBaseUnits(tokens: number, decimals: number): bigint {
+  checkDecimals(decimals);
   if (!Number.isFinite(tokens) || tokens < 0) throw new PinError('a price must be a positive number of tokens');
   const pico = BigInt(Math.round(tokens * 1e12));
   const units = decimals >= 12 ? pico * 10n ** BigInt(decimals - 12) : (pico + 10n ** BigInt(12 - decimals) / 2n) / 10n ** BigInt(12 - decimals);
@@ -106,10 +111,14 @@ export function tokenBaseUnits(tokens: number, decimals: number): bigint {
 }
 
 /** Base units → whole tokens (a float, for display and dollar estimates only; deals use the bigint). */
-export const baseUnitsToTokens = (units: bigint, decimals: number): number => Number(units) / 10 ** decimals;
+export const baseUnitsToTokens = (units: bigint, decimals: number): number => {
+  checkDecimals(decimals);
+  return Number(units) / 10 ** decimals;
+};
 
 /** Base units as a trimmed decimal string in whole tokens, exact (no float): 1081054n at 6 decimals → "1.081054". */
 export function formatTokenUnits(units: bigint, decimals: number): string {
+  checkDecimals(decimals);
   const neg = units < 0n;
   const v = neg ? -units : units;
   const base = 10n ** BigInt(decimals);
