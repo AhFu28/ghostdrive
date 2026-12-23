@@ -83,6 +83,25 @@ describe('buying space', () => {
   const ref = (n: number, size: number) => ({ cid: `bafkrei${String(n).padStart(52, 'a').replace(/[^a-z2-7]/g, 'a')}`, size });
   const DAY = 86_400_000;
 
+  it('refuses a grant term that is not a future timestamp, without burning the payment ref', () => {
+    const now = 1_800_000_000_000;
+    const l = new StorageLedger({ freeBytes: 1000, now: () => now });
+    for (const until of [NaN, Infinity, now, now - 1]) {
+      expect(() => l.grant(A, 5000, 'tx:term', { until })).toThrow(/future/);
+    }
+    expect(l.usage(A)).toMatchObject({ quotaBytes: 1000, purchasedBytes: 0 });
+    expect(l.spent('tx:term')).toBe(false);
+    // the same ref still works with a real term
+    l.grant(A, 5000, 'tx:term', { until: now + DAY });
+    expect(l.usage(A)).toMatchObject({ quotaBytes: 6000, purchasedBytes: 5000 });
+    // and a replayed NaN term from an old log counts for nothing, never for ever
+    const replayed = StorageLedger.replay(
+      [{ t: 'grant', owner: A, bytes: 5000, ref: 'tx:replayed', tier: 'hot', until: NaN }],
+      { freeBytes: 1000, now: () => now },
+    );
+    expect(replayed.usage(A).purchasedBytes).toBe(0);
+  });
+
   it('prices space in test DRIVE at the owner’s rates, the 3.69% fee on top, at least 1 test DRIVE', () => {
     // hot $0.019 per GB-month, test DRIVE at a nominal $0.01: the pool gets the price, the fee wallet 3.69% of the payment
     expect(quoteStorage('hot', 1e9, 1)).toMatchObject({ netUnits: 1900000000000000000n, grossUnits: 1972796179005295401n, usd: 0.019 });

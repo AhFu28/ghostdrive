@@ -244,7 +244,8 @@ export class StorageLedger {
     const now = this.opts.now?.() ?? Date.now();
     let hot = 0; let cold = 0;
     for (const g of this.owners.get(id)?.grants ?? []) {
-      if (g.until <= now) continue;
+      // a replayed NaN term counts for nothing, never for ever
+      if (!(g.until > now)) continue;
       if (g.tier === 'cold') cold += g.bytes; else hot += g.bytes;
     }
     return { hot, cold };
@@ -320,6 +321,9 @@ export class StorageLedger {
    */
   grant(id: string, bytes: number, ref: string, opts: { tier?: StorageTier; until?: number } = {}): void {
     if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error('a grant is a positive number of bytes');
+    if (opts.until !== undefined && (!Number.isFinite(opts.until) || opts.until <= (this.opts.now?.() ?? Date.now()))) {
+      throw new Error('a grant term must end in the future');
+    }
     if (this.grants.has(ref)) throw new Error(`payment ${ref} was already counted`);
     this.apply({ t: 'grant', owner: id, bytes, ref, ...(opts.tier ? { tier: opts.tier } : {}), ...(opts.until !== undefined ? { until: opts.until } : {}) });
   }
