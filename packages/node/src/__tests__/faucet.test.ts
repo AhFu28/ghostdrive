@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { recoverTypedDataAddress } from 'viem';
@@ -69,6 +69,16 @@ async function relay(o: Partial<{ id: number; balance: bigint; relayerEth: bigin
 }
 
 describe('the one-click faucet relay', () => {
+  it('one damaged line in claims.jsonl does not keep the relay down', async () => {
+    const { r, dir } = await relay();
+    const valid = JSON.stringify({ at: T0, ghost: 'g', wallet: 'w', addr: 'a' });
+    await writeFile(join(dir, 'claims.jsonl'), [valid, '{damaged', JSON.stringify({ at: 'soon', ghost: 'g', wallet: 'w', addr: 'a' }), ''].join(String.fromCharCode(10)));
+    await r.load();
+    const log = await readFile(join(dir, 'claims.jsonl'), 'utf8');
+    expect(log).toContain(valid);
+    expect(log).not.toContain('damaged');
+    expect(log).not.toContain('soon');
+  });
   // the status said viem's own error text (it carries the RPC URL, a key in it when the RPC has one),
   // and every unauthenticated GET cost three chain reads
   it('says the chain could not be read without its error text, and reads it at most every few seconds', async () => {

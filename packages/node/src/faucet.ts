@@ -114,7 +114,15 @@ export class FaucetRelay {
     let text = '';
     try { text = await readFile(this.file, 'utf8'); } catch { /* first start */ }
     const since = this.now() - DAY;
-    this.claims = text.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Logged).filter((c) => c.at > since);
+    const claims: Logged[] = [];
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const c = JSON.parse(line) as Partial<Logged>;
+        if (typeof c.at === 'number' && Number.isFinite(c.at) && c.at > since && typeof c.ghost === 'string' && typeof c.wallet === 'string' && typeof c.addr === 'string') claims.push({ at: c.at, ghost: c.ghost, wallet: c.wallet, addr: c.addr });
+      } catch { /* one damaged line must not keep the relay down; persist below rewrites the log without it */ }
+    }
+    this.claims = claims;
     if (text) await this.persist();
   }
 
