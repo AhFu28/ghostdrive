@@ -28,6 +28,15 @@ describe('storage requests', () => {
   });
 });
 
+describe('quoteStorage tier', () => {
+  it('refuses an unknown tier instead of pricing it as cold', () => {
+    for (const tier of ['Hot', 'warm', '', 'HOT']) {
+      expect(() => quoteStorage(1_000_000_000, 1, tier as never)).toThrow(/hot or cold/);
+    }
+    expect(quoteStorage(1_000_000_000, 1, 'hot')).toBeGreaterThan(quoteStorage(1_000_000_000, 1, 'cold'));
+  });
+});
+
 describe('storage ledger', () => {
   const ref = (n: number, size: number) => ({ cid: `bafkrei${String(n).padStart(52, 'a').replace(/[^a-z2-7]/g, 'a')}`, size });
   const A = 'a'.repeat(52);

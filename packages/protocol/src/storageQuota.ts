@@ -142,6 +142,7 @@ const TiB = 1024 ** 4;
 export function quoteStorage(tier: StorageTier, bytes: number, months: number): StorageQuote {
   if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error('buy a positive number of bytes');
   if (!Number.isInteger(months) || months < 1 || months > 36) throw new Error('buy 1 to 36 months');
+  if (tier !== 'hot' && tier !== 'cold') throw new Error('the tier is hot or cold');
   const p = STORAGE_PRICES;
   const usd = tier === 'hot' ? p.hotUsdPerGBMonth * (bytes / 1e9) * months : p.coldUsdPerTiBMonth * (bytes / TiB) * months;
   // exact in integers, one division: micro-dollars per unit × bytes × months, in token base units at the token price
