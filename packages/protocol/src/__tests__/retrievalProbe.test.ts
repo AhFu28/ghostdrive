@@ -22,6 +22,22 @@ const target = (index: number, provider = `0x${String(index).repeat(40)}`): Prob
 const wallet = (n: number): string => `0x${n.toString(16).padStart(40, '0')}`;
 const day = probeDay(Date.now());
 
+describe('latencyBucket domain', () => {
+  it('refuses a latency that is not a measurement, and keeps the boundaries', () => {
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => latencyBucket(bad)).toThrow(RangeError);
+      expect(() => latencyBucket(bad)).toThrow(/latency ms must be/);
+    }
+    expect(latencyBucket(0)).toBe(0);
+    expect(latencyBucket(250)).toBe(0);
+    expect(latencyBucket(251)).toBe(1);
+    expect(latencyBucket(1000)).toBe(1);
+    expect(latencyBucket(1001)).toBe(2);
+    expect(latencyBucket(4000)).toBe(2);
+    expect(latencyBucket(4001)).toBe(3);
+  });
+});
+
 describe('probe planning', () => {
   it('asks for a run of consecutive blocks of one shard, sized like a reader batch', () => {
     const r = rng(1);
