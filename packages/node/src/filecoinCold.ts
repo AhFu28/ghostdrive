@@ -90,6 +90,41 @@ export function choosePair(providers: readonly ProviderView[], preferred: readon
   return out.map((p) => p.id);
 }
 
+/**
+ * Collect exactly [offset, offset+length) from a piece body, streaming: skip
+ * to the offset, keep only the range, then cancel, so a provider that ignores
+ * Range (200) or overstates a 206 cannot make us buffer the whole segment.
+ */
+export async function readPieceRange(
+  body: ReadableStream<Uint8Array> | null,
+  offset: number,
+  length: number,
+): Promise<Uint8Array> {
+  const out = new Uint8Array(length);
+  if (!body) return out.slice(0, 0);
+  const reader = body.getReader();
+  let skip = offset;
+  let filled = 0;
+  try {
+    while (filled < length) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      if (skip >= value.length) {
+        skip -= value.length;
+        continue;
+      }
+      const take = Math.min(length - filled, value.length - skip);
+      out.set(value.subarray(skip, skip + take), filled);
+      filled += take;
+      skip = 0;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  return filled === length ? out : out.slice(0, filled);
+}
+
 export async function filecoinCold(o: FilecoinColdOptions): Promise<ColdStore> {
   const [{ Synapse }, chains, { privateKeyToAccount }] = await Promise.all([
     import('@filoz/synapse-sdk'), import('@filoz/synapse-core/chains'), import('viem/accounts'),
@@ -142,8 +177,8 @@ export async function filecoinCold(o: FilecoinColdOptions): Promise<ColdStore> {
     },
     async read(url: string, start: number, end: number) {
       const res = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, signal: AbortSignal.timeout(30_000) });
-      if (res.status === 206) return new Uint8Array(await res.arrayBuffer());
-      if (res.status === 200) return new Uint8Array(await res.arrayBuffer()).slice(start, end + 1);
+      if (res.status === 206) return readPieceRange(res.body, 0, end - start + 1);
+      if (res.status === 200) return readPieceRange(res.body, start, end - start + 1);
       throw new Error(`provider answered ${res.status}`);
     },
   };

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cidOf } from '@ghostdrive/protocol';
-import { ProviderHealth, choosePair, filecoinCold, operatorOf } from '../filecoinCold.js';
+import { ProviderHealth, choosePair, filecoinCold, operatorOf, readPieceRange } from '../filecoinCold.js';
 import { StorageBroker } from '../storageBroker.js';
 
 const dirs: string[] = [];
@@ -76,4 +76,23 @@ describe.skipIf(!keyFile)('the broker on Filecoin Calibration (live)', () => {
     console.log(`block read back from Filecoin in ${Date.now() - t1} ms`);
     await broker.stop();
   }, 600_000);
+});
+
+describe('readPieceRange', () => {
+  it('pulls only the asked-for range (plus at most one chunk), not the whole body', async () => {
+    const chunk = 16;
+    let pulled = 0;
+    let next = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const bytes = new Uint8Array(chunk).map((_, i) => (next + i) & 0xff);
+        next += chunk;
+        pulled += chunk;
+        controller.enqueue(bytes);
+      },
+    });
+    const out = await readPieceRange(body, 96, 32);
+    expect([...out]).toEqual([...new Uint8Array(32).map((_, i) => (96 + i) & 0xff)]);
+    expect(pulled).toBeLessThanOrEqual(96 + 32 + chunk);
+  });
 });
