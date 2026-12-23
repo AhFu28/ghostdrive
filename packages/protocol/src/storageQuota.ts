@@ -51,8 +51,12 @@ export const putTier = (p: StoragePut): StorageTier => (p.body.tier === 'cold' ?
 export const signStorageDrop = (id: Signer, cids: readonly string[], at = Date.now()): Promise<StorageDrop> =>
   signObject(id, 'storage_drop', { v: 1, at: Math.floor(at), cids: [...cids] });
 
-export const signStorageBuy = (id: Signer, plan: { tier: StorageTier; bytes: number; months: number }, at = Date.now()): Promise<StorageBuy> =>
-  signObject(id, 'storage_buy', { v: 1, at: Math.floor(at), tier: plan.tier, bytes: plan.bytes, months: plan.months });
+export const signStorageBuy = async (id: Signer, plan: { tier: StorageTier; bytes: number; months: number }, at = Date.now()): Promise<StorageBuy> => {
+  if (!plan || (plan.tier !== 'hot' && plan.tier !== 'cold')) throw new Error('the tier is hot or cold');
+  if (!Number.isSafeInteger(plan.bytes) || plan.bytes < 1e8 || plan.bytes > 1e13) throw new Error('buy 100 MB to 10 TB');
+  if (!Number.isInteger(plan.months) || plan.months < 1 || plan.months > 36) throw new Error('buy 1 to 36 months');
+  return signObject(id, 'storage_buy', { v: 1, at: Math.floor(at), tier: plan.tier, bytes: plan.bytes, months: plan.months });
+};
 
 export const signStorageUsage = (id: Signer, at = Date.now()): Promise<StorageUsageRequest> =>
   signObject(id, 'storage_usage', { v: 1, at: Math.floor(at) });
