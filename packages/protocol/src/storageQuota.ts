@@ -42,8 +42,13 @@ export type StorageDrop = Signed<'storage_drop', StorageDropBody>;
 export type StorageUsageRequest = Signed<'storage_usage', StorageUsageBody>;
 export type StorageRequest = StoragePut | StorageDrop | StorageUsageRequest | StorageBuy | StorageIssue | StorageRedeem;
 
-export const signStoragePut = (id: Signer, blocks: readonly { cid: string; size: number }[], at = Date.now(), tier: StorageTier = 'hot'): Promise<StoragePut> =>
-  signObject(id, 'storage_put', { v: 1, at: Math.floor(at), tier, blocks: blocks.map((b) => ({ cid: b.cid, size: b.size })) });
+export const signStoragePut = async (id: Signer, blocks: readonly { cid: string; size: number }[], at = Date.now(), tier: StorageTier = 'hot'): Promise<StoragePut> => {
+  if (!Array.isArray(blocks) || blocks.length === 0 || blocks.length > STORAGE_BATCH_MAX) throw new Error('a put holds 1 to ' + STORAGE_BATCH_MAX + ' blocks');
+  if (!blocks.every(isRef)) throw new Error('a block reference is malformed');
+  if (new Set(blocks.map((b) => b.cid)).size !== blocks.length) throw new Error('a block is listed twice');
+  if (tier !== 'hot' && tier !== 'cold') throw new Error('the tier is hot or cold');
+  return signObject(id, 'storage_put', { v: 1, at: Math.floor(at), tier, blocks: blocks.map((b) => ({ cid: b.cid, size: b.size })) });
+};
 
 /** The tier a put asks for; requests signed before tiers existed are hot. */
 export const putTier = (p: StoragePut): StorageTier => (p.body.tier === 'cold' ? 'cold' : 'hot');
