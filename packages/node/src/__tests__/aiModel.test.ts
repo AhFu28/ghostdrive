@@ -48,5 +48,30 @@ describe('the node model fitted to this machine', () => {
   it('a configured model missing from Ollama is not ready, even when another tag of it is there', async () => {
     const ai = new AiUpstream(aiConfigSchema.parse({ model: 'qwen3.5:4b' }), tags(['qwen3.5:0.8b']), 32);
     expect(await ai.status()).toMatchObject({ ok: false, model: 'qwen3.5:4b' });
+    });
+
+    it('an auto model removed from Ollama is refitted instead of failing until restart', async () => {
+      let names = ['qwen3.5:4b', 'qwen3.5:2b'];
+      const used: string[] = [];
+      const ollama = (async (url: string, init?: { body?: string }) => {
+        if (String(url).endsWith('/api/tags')) {
+          return new Response(JSON.stringify({ models: names.map((name) => ({ name })) }), { status: 200 });
+        }
+        const b = JSON.parse(init!.body!) as { model: string };
+        used.push(b.model);
+        if (!names.includes(b.model)) {
+          return new Response(JSON.stringify({ error: 'model not found' }), { status: 404 });
+        }
+        return new Response(JSON.stringify({ model: b.model, message: { content: 'hi' } }), { status: 200 });
+      }) as unknown as typeof fetch;
+      const ai = new AiUpstream(aiConfigSchema.parse({}), ollama, 16);
+      expect(await ai.status()).toMatchObject({ ok: true, model: 'qwen3.5:4b' });
+      names = ['qwen3.5:2b']; // the fitted 4b was removed; the smaller 2b remains
+      expect(await ai.status()).toMatchObject({ ok: true, model: 'qwen3.5:2b' }); // main: ok false, model 4b
+      expect(await ai.chat([{ role: 'user', content: 'x' }])).toMatchObject({ model: 'qwen3.5:2b' });
+      names = ['qwen3.5:0.8b']; // now the fitted 2b goes too
+      await expect(ai.chat([{ role: 'user', content: 'x' }])).rejects.toThrow(/not found/); // first chat still fails once
+      expect(await ai.chat([{ role: 'user', content: 'x' }])).toMatchObject({ model: 'qwen3.5:0.8b' }); // then it heals
+      expect(used).toEqual(['qwen3.5:2b', 'qwen3.5:2b', 'qwen3.5:0.8b']);
+    });
   });
-});

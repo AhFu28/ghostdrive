@@ -72,10 +72,10 @@ export class AiUpstream {
 
   private resolved: string | null = null;
   /** The Ollama model to use: the configured one, or for `auto` the fitted one (looked up once, then cached). */
-  private async model(): Promise<string> {
-    if (this.config.model !== 'auto') return this.config.model;
-    if (this.resolved) return this.resolved;
-    const names = await this.installed().catch(() => [] as string[]);
+  private async model(installedNames?: string[]): Promise<string> {
+      if (this.config.model !== 'auto') return this.config.model;
+      if (this.resolved) return this.resolved;
+      const names = installedNames ?? (await this.installed().catch(() => [] as string[]));
     const m = fitModel(names, this.memoryGB);
     if (names.length) this.resolved = m;
     return m;
@@ -96,7 +96,9 @@ export class AiUpstream {
     }
     try {
       const names = await this.installed();
-      const model = await this.model();
+        // A cached auto model removed from Ollama must refit, not fail until restart.
+        if (this.config.model === 'auto' && this.resolved && !names.some((n) => n === this.resolved || n === this.resolved + ':latest')) this.resolved = null;
+        const model = await this.model(names);
       // The exact model: "qwen3.5" alone used to match any Qwen 3.5 tag, so a missing 4B read as ready and every
       // chat then failed and fell back to the browser's small model.
       const have = names.some((n) => n === model || n === `${model}:latest`);
@@ -123,7 +125,11 @@ export class AiUpstream {
     };
     const res = await this.post(`${this.base}/api/chat`, body, {}, opts.signal);
     const data = (await res.json().catch(() => ({}))) as { message?: { content?: string }; model?: string; prompt_eval_count?: number; eval_count?: number; error?: string };
-    if (!res.ok) throw new AiUpstreamError(502, data.error ?? `Ollama replied ${res.status}`);
+    if (!res.ok) {
+        // The fitted auto model was removed: drop the cache so the next chat refits.
+        if (res.status === 404 && !opts.model && this.config.model === 'auto') this.resolved = null;
+        throw new AiUpstreamError(502, data.error ?? 'Ollama replied ' + res.status);
+      }
     const content = String(data.message?.content ?? '');
     if (!content) throw new AiUpstreamError(502, 'Ollama returned an empty answer');
     return { content, model: data.model ?? body.model, usage: { prompt: data.prompt_eval_count ?? 0, completion: data.eval_count ?? 0 } };
