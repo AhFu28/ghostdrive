@@ -102,7 +102,12 @@ const less = (a: Uint8Array, b: Uint8Array): boolean => {
 const strip = (h: string): string => h.replace(/^0x/i, '').toLowerCase();
 
 /** The leaf tag of a unique-replica shard: its segment count as 32 bytes (hex, no 0x), which whitening keeps. */
-export const segmentTag = (segmentCount: number | bigint): string => BigInt(segmentCount).toString(16).padStart(64, '0');
+export const segmentTag = (segmentCount: number | bigint): string => {
+  if (typeof segmentCount === 'number' && !Number.isSafeInteger(segmentCount)) throw new RangeError('segmentTag: the segment count must be a positive integer that fits in 32 bytes');
+  const n = BigInt(segmentCount);
+  if (n <= 0n || n >= 2n ** 256n) throw new RangeError('segmentTag: the segment count must be a positive integer that fits in 32 bytes');
+  return n.toString(16).padStart(64, '0');
+};
 
 /**
  * Whether a delegate pads its rebuilds (an unlinkable pin): the ticket says so, or, for a ticket issued before the flag,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   Identity, REPAIR_GRACE_MS, REPAIR_STAGGER_MS, custodyOf, repairLeaf, repairProof, repairRank, repairRootsHash, repairWaitMs,
-  bucketSegments, repairBudgetId, signRepairTicket, ticketPadsShards, toHex, verifyRepairProof, verifyRepairTicket, type RepairTicketBody,
+  bucketSegments, repairBudgetId, segmentTag, signRepairTicket, ticketPadsShards, toHex, verifyRepairProof, verifyRepairTicket, type RepairTicketBody,
 } from '../index.js';
 
 const root = (n: number): string => toHex(new Uint8Array(32).fill(n));
@@ -21,6 +21,13 @@ function body(over: Partial<RepairTicketBody> = {}): Omit<RepairTicketBody, 'roo
 }
 
 describe('repair rootsHash', () => {
+  it('segmentTag refuses a segment count that cannot exist', () => {
+    for (const n of [0, -1, 1.5, NaN, Infinity, 0n, -1n, 2n ** 256n]) {
+      expect(() => segmentTag(n)).toThrow(/segment count/);
+    }
+    expect(segmentTag(1)).toBe('0'.repeat(63) + '1');
+    expect(segmentTag(255n)).toBe('0'.repeat(62) + 'ff');
+  });
   it('proves every shard, for any count, odd ones promoted', async () => {
     for (const n of [1, 2, 3, 5, 14]) {
       const s = shards(n);
