@@ -22,6 +22,20 @@ const target = (index: number, provider = `0x${String(index).repeat(40)}`): Prob
 const wallet = (n: number): string => `0x${n.toString(16).padStart(40, '0')}`;
 const day = probeDay(Date.now());
 
+describe('nextProbeGap domain', () => {
+  it('refuses a mean or rand outside its contract', () => {
+    for (const badMean of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => nextProbeGap(() => 0.5, badMean)).toThrow(RangeError);
+      expect(() => nextProbeGap(() => 0.5, badMean)).toThrow(/meanMs must be/);
+    }
+    for (const badRand of [-0.1, 1, Number.NaN]) {
+      expect(() => nextProbeGap(() => badRand)).toThrow(RangeError);
+      expect(() => nextProbeGap(() => badRand)).toThrow(/rand must return/);
+    }
+    expect(nextProbeGap(() => 0)).toBe(PROBE_MIN_GAP_MS);
+  });
+});
+
 describe('probe planning', () => {
   it('asks for a run of consecutive blocks of one shard, sized like a reader batch', () => {
     const r = rng(1);
