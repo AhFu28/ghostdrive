@@ -9,7 +9,10 @@
 import type { Account, Address, Chain, PublicClient, Transport, WalletClient } from 'viem';
 
 /** Gas of one submitProof with `challenges` 1 KiB segments (fixed part + per challenge, fitted to the receipts). */
-export const proofGas = (challenges: number): bigint => 60_000n + 23_500n * BigInt(challenges);
+export const proofGas = (challenges: number): bigint => {
+  if (!Number.isSafeInteger(challenges) || challenges < 0) throw new Error('challenges must be a non-negative integer');
+  return 60_000n + 23_500n * BigInt(challenges);
+};
 
 /** What one served deal costs in proofs: its epoch length and the challenges per proof. */
 export interface ProofCommitment { readonly epochSeconds: number; readonly challenges: number }
@@ -29,7 +32,7 @@ export function runway(balanceWei: bigint, gasPriceWei: bigint, commitments: rea
   let gasPerHour = 0n;
   let proofsPerHour = 0;
   for (const c of commitments) {
-    if (c.epochSeconds <= 0) continue;
+    if (!Number.isFinite(c.epochSeconds) || c.epochSeconds <= 0) throw new Error('epochSeconds must be a positive finite number');
     const perHour = 3600 / c.epochSeconds;
     proofsPerHour += perHour;
     gasPerHour += BigInt(Math.ceil(Number(proofGas(c.challenges)) * perHour));

@@ -13,6 +13,19 @@ describe('proof gas', () => {
   });
 });
 
+describe('invalid commitments', () => {
+  it('refuses instead of crashing or reading infinite hours', () => {
+    for (const epochSeconds of [NaN, Infinity, 0, -3600]) {
+      expect(() => runway(10n ** 15n, GWEI, [{ epochSeconds, challenges: 32 }])).toThrow(/epochSeconds/);
+    }
+    for (const challenges of [NaN, Infinity, 1.5, -1]) {
+      expect(() => proofGas(challenges)).toThrow(/challenges/);
+      expect(() => runway(10n ** 15n, GWEI, [{ epochSeconds: 3600, challenges }])).toThrow(/challenges/);
+    }
+    expect(() => gasRefusal(10n ** 15n, GWEI, [{ epochSeconds: Infinity, challenges: 32 }], hot, 72)).toThrow(/epochSeconds/);
+  });
+});
+
 describe('runway', () => {
   it('turns a balance into hours and proofs at the deals’ proof rate', () => {
     const gasPerProof = proofGas(32);
