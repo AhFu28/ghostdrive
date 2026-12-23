@@ -32,6 +32,7 @@ export class PaddedFormatError extends Error {}
  * is grown to exactly `max`). `min` is the smallest bucket (1 KiB, or 256 bytes for document blocks).
  */
 export function bucketFor(sealedLength: number, max = Number.POSITIVE_INFINITY, min = MIN_BUCKET): number {
+  if (!Number.isSafeInteger(sealedLength) || sealedLength < 0) throw new RangeError('padding: sealedLength must be a non-negative integer byte count');
   let b: number;
   if (sealedLength <= min) b = min;
   else if (sealedLength <= MAX_POW2_BUCKET) b = 2 ** Math.ceil(Math.log2(sealedLength));
@@ -44,6 +45,7 @@ export function bucketFor(sealedLength: number, max = Number.POSITIVE_INFINITY, 
  * adds) is exactly one bucket long.
  */
 export function padPayload(payload: Uint8Array, overhead: number, max?: number, min?: number): Uint8Array {
+  if (!Number.isSafeInteger(overhead) || overhead < 0) throw new RangeError('padding: overhead must be a non-negative integer byte count');
   const least = PAD_MAGIC.length + payload.length + 1 + overhead;
   const total = bucketFor(least, max, min);
   const out = new Uint8Array(total - overhead);
