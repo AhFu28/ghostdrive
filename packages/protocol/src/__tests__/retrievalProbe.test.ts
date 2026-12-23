@@ -22,6 +22,16 @@ const target = (index: number, provider = `0x${String(index).repeat(40)}`): Prob
 const wallet = (n: number): string => `0x${n.toString(16).padStart(40, '0')}`;
 const day = probeDay(Date.now());
 
+describe('providerScores minOwners', () => {
+  it('refuses a minOwners that is not a reporter count', () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => providerScores([], bad)).toThrow(RangeError);
+      expect(() => providerScores([], bad)).toThrow(/minOwners must be a reporter count/);
+    }
+    expect(providerScores([], 1)).toEqual([]);
+  });
+});
+
 describe('probe planning', () => {
   it('asks for a run of consecutive blocks of one shard, sized like a reader batch', () => {
     const r = rng(1);
