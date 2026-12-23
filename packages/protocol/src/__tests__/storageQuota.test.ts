@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Identity } from '../identity';
 import { cidOf } from '../cid';
-import { StorageLedger, TESTNET_FREE_BYTES, quoteStorage, signStorageBuy, signStoragePut, storageRequestProblem } from '../storageQuota';
+import { StorageLedger, TESTNET_FREE_BYTES, quoteStorage, signStorageBuy, signStorageDrop, signStoragePut, storageRequestProblem } from '../storageQuota';
 
 const seed = (n: number): Uint8Array => new Uint8Array(32).fill(n);
 
@@ -25,6 +25,17 @@ describe('storage requests', () => {
     expect(await storageRequestProblem(cold, 'storage_put', now)).toBeNull();
     const bad = await signStoragePut(id, [{ cid: cids[0]!, size: 3 }], now, 'warm' as never);
     expect(await storageRequestProblem(bad, 'storage_put', now)).toMatch(/tier/);
+  });
+});
+
+describe('signStorageDrop batch validation', () => {
+  it('refuses a CID batch the broker must reject instead of signing it', async () => {
+    const id = await Identity.fromSeed(seed(4));
+    const cid = await cidOf(new Uint8Array([7, 7, 7]));
+    await expect(signStorageDrop(id, [])).rejects.toThrow(/a drop names 1 to 64 CIDs/);
+    await expect(signStorageDrop(id, Array.from({ length: 65 }, () => cid))).rejects.toThrow(/a drop names 1 to 64 CIDs/);
+    await expect(signStorageDrop(id, ['not-a-cid'])).rejects.toThrow(/a dropped CID is malformed/);
+    expect((await signStorageDrop(id, [cid, cid])).body.cids).toEqual([cid, cid]);
   });
 });
 
