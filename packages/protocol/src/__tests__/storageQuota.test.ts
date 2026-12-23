@@ -31,9 +31,9 @@ describe('storage requests', () => {
 describe('quoteStorage tier', () => {
   it('refuses an unknown tier instead of pricing it as cold', () => {
     for (const tier of ['Hot', 'warm', '', 'HOT']) {
-      expect(() => quoteStorage(1_000_000_000, 1, tier as never)).toThrow(/hot or cold/);
+      expect(() => quoteStorage(tier as never, 1_000_000_000, 1)).toThrow(/hot or cold/);
     }
-    expect(quoteStorage(1_000_000_000, 1, 'hot')).toBeGreaterThan(quoteStorage(1_000_000_000, 1, 'cold'));
+    expect(quoteStorage('hot', 1_000_000_000, 1).usd).toBeGreaterThan(quoteStorage('cold', 1_000_000_000, 1).usd);
   });
 });
 
