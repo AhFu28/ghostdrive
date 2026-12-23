@@ -30,7 +30,7 @@
  */
 
 import { constants, createPrivateKey, generateKeyPairSync, privateDecrypt, type KeyObject } from 'node:crypto';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, truncate, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -183,12 +183,12 @@ export class StorageBroker {
 
   async start(): Promise<void> {
     await mkdir(this.o.dir, { recursive: true, mode: 0o700 });
-    const events = (await readLines(this.file('ledger.jsonl'))).map((l) => JSON.parse(l) as LedgerEvent);
+    const events = await readRecords<LedgerEvent>(this.file('ledger.jsonl'), this.o.log);
     this.ledger = StorageLedger.replay(events, this.ledgerOptions());
     await this.loadTokenKey();
     for (const e of events) if (e.t === 'grant' && e.ref.startsWith('buy:')) this.bought.add(e.ref.split(':')[1]!);
     this.persisted = this.ledger.events().length;
-    for (const line of await readLines(this.file('segments.jsonl'))) this.addSegment(JSON.parse(line) as SegmentRecord);
+    for (const s of await readRecords<SegmentRecord>(this.file('segments.jsonl'), this.o.log)) this.addSegment(s);
     const t = this.now();
     for (const b of this.ledger.kept()) if (!this.index.has(b.cid)) this.pending.set(b.cid, { size: b.size, since: t });
     this.server = createServer((req, res) => { void this.handle(req, res); });
@@ -524,8 +524,33 @@ function short(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).split('\n')[0]!.slice(0, 200);
 }
 
-async function readLines(file: string): Promise<string[]> {
-  try { return (await readFile(file, 'utf8')).split('\n').filter(Boolean); } catch { return []; }
+async function readRecords<T>(file: string, log?: (line: string) => void): Promise<T[]> {
+  const NL = String.fromCharCode(10);
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const lines = text.split(NL);
+  const records: T[] = [];
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line) {
+      try {
+        records.push(JSON.parse(line) as T);
+      } catch {
+        if (lines.slice(i + 1).join('').trim()) throw new Error(file + ' line ' + (i + 1) + ' is damaged; refusing to start (only a torn last line can be dropped)');
+        log?.('storage: dropping torn last line of ' + file);
+        await truncate(file, Buffer.byteLength(text.slice(0, offset)));
+        return records;
+      }
+    }
+    offset += line.length + 1;
+  }
+  if (text && !text.endsWith(NL)) await appendFile(file, NL); // whole last record, missing newline: do not glue the next append onto it
+  return records;
 }
 
 async function readBody(req: IncomingMessage, max: number): Promise<Uint8Array> {
