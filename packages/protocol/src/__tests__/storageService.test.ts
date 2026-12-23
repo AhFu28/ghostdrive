@@ -68,6 +68,14 @@ describe('storage weight cannot be inflated by declaring size', () => {
 });
 
 describe('Proof-of-Utility pools', () => {
+  it('an epoch refuses an invalid per-account cap instead of running without one', async () => {
+    const input = (over: Record<string, unknown>) => ({ table: emissionTable(), state: initialVaultState('utility'), ledger: new RewardLedger({ operators: [], escrows: [] }), payoutOf: () => undefined, now: 0, challengeMs: 0, pools: TABLE7, ...over }) as never;
+    for (const capBps of [NaN, Infinity, -1, 1.5, 10_001]) {
+      await expect(runMiningEpoch(input({ capBps, capFromDay: 0 }))).rejects.toThrow(/capBps/);
+    }
+    await expect(runMiningEpoch(input({ capBps: 2500, capFromDay: NaN }))).rejects.toThrow(/capFromDay/);
+    await expect(runMiningEpoch(input({ capBps: 0, capFromDay: 0 }))).resolves.toBeDefined();
+  });
   it('split the budget 63 / 27 / 10 with the remainder to the first pool', () => {
     expect(poolBudgets(1000n, TABLE7)).toEqual([['storage', 630n], ['compute', 270n], ['retrieval', 100n]]);
     expect(poolBudgets(7n, TABLE7).reduce((s, [, b]) => s + b, 0n)).toBe(7n);

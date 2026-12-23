@@ -131,6 +131,8 @@ export async function runMiningEpoch(input: EpochInput): Promise<EpochResult> {
   const { table, state, ledger } = input;
   // Receipts from anyone would let anyone mint contributions: the epoch only runs on a pinned operator list.
   if (!ledger.operators) throw new MiningEpochError('the ledger has no operator list: load the mining operators file');
+  if (input.capBps !== undefined && (!Number.isSafeInteger(input.capBps) || input.capBps < 0 || input.capBps > 10_000)) throw new MiningEpochError('capBps must be an integer between 0 and 10000');
+  if (input.capFromDay !== undefined && (!Number.isSafeInteger(input.capFromDay) || input.capFromDay < 0)) throw new MiningEpochError('capFromDay must be a non-negative integer');
   const epoch = input.epoch ?? state.day + 1;
   const { budget, carryLeft } = dailyBudget(table, state.day, BigInt(state.carry));
   ledger.markPaid(state.paid);
