@@ -50,6 +50,7 @@ export function replicaSetKey(ikm: Uint8Array, setId: string): Uint8Array {
 
 /** k_d: the key of one deal holding shard `index`. */
 export function replicaDealKey(setKey: Uint8Array, index: number, nonce: string): Uint8Array {
+  if (!Number.isSafeInteger(index) || index < 0) throw new RangeError('replica: the shard index must be a non-negative integer');
   if (!/^[0-9a-f]{32}$/.test(nonce)) throw new RangeError('replica: the nonce is 16 bytes of hex');
   return hkdf(sha256, setKey, SALT, enc.encode(`deal:${index}:${nonce}`), 32);
 }

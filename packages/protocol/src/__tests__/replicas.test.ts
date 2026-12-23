@@ -38,6 +38,14 @@ async function hotPin(n = 5) {
 }
 
 describe('unique replicas (replicas.ts)', () => {
+  it('replicaDealKey refuses a shard index that cannot exist', () => {
+    const a = replicaSetKey(root, 'set-1');
+    const n = 'ab'.repeat(16);
+    for (const index of [-1, 1.5, NaN, Infinity]) {
+      expect(() => replicaDealKey(a, index, n)).toThrow(/shard index/);
+    }
+    expect(equal(replicaDealKey(a, 0, n), replicaDealKey(a, 0, n))).toBe(true);
+  });
   it('derives keys deterministically, per set and per deal, and checks its inputs', () => {
     const a = replicaSetKey(root, 'set-1');
     expect(equal(a, replicaSetKey(root, 'set-1'))).toBe(true);
