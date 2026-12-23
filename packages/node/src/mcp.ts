@@ -204,9 +204,10 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
   }, ({ query, limit }) => guard(async () => {
     const all = await api.json<VaultEntry[]>('GET', '/v1/ls');
     const q = (query ?? '').trim().toLowerCase();
-    const rows = all.filter((e) => !q || e.name.toLowerCase().includes(q)).sort((a, b) => b.created - a.created).slice(0, limit ?? 50)
+    const matched = all.filter((e) => !q || e.name.toLowerCase().includes(q));
+      const rows = [...matched].sort((a, b) => b.created - a.created).slice(0, limit ?? 50)
       .map((e) => ({ name: e.name, cap: out(e.capString), cid: e.cid, mime: e.mime, size: e.size, created: new Date(e.created).toISOString() }));
-    return text({ count: rows.length, total: all.length, files: rows });
+    return text({ count: rows.length, matched: matched.length, total: all.length, files: rows });
   }));
 
   server.registerTool('ghostdrive_search', {
