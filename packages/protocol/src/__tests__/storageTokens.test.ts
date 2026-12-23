@@ -106,4 +106,13 @@ describe('the ledger with tokens', () => {
     expect(l.usage('ghost').quotaBytes).toBe(0);
     expect(l.issuable('ghost')).toBe(TESTNET_FREE_BYTES);
   });
+
+    it('signStorageRedeem refuses an empty, oversized or duplicate batch', async () => {
+    const [account] = await ids(1);
+    const tok = (nonce: string) => ({ nonce, sig: 'x' });
+    await expect(signStorageRedeem(account!, [])).rejects.toThrow(/1 to 32/);
+    await expect(signStorageRedeem(account!, Array.from({ length: 33 }, (_, i) => tok('n' + i)))).rejects.toThrow(/1 to 32/);
+    await expect(signStorageRedeem(account!, [tok('a'), tok('a')])).rejects.toThrow(/twice/);
+    await expect(signStorageRedeem(account!, [tok('a'), tok('b')])).resolves.toBeTruthy();
+  });
 });

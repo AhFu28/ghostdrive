@@ -160,8 +160,11 @@ export const tokenSpendId = (t: StorageToken): string => `tok:${b64uEncode(sha25
 export const signStorageIssue = (id: Signer, key: TokenKey, blinded: readonly string[], at = Date.now()): Promise<StorageIssue> =>
   signObject(id, 'storage_issue', { v: 1, at: Math.floor(at), key: tokenKeyId(key), blinded: [...blinded] });
 
-export const signStorageRedeem = (account: Signer, tokens: readonly StorageToken[], at = Date.now()): Promise<StorageRedeem> =>
-  signObject(account, 'storage_redeem', { v: 1, at: Math.floor(at), tokens: tokens.map((t) => ({ nonce: t.nonce, sig: t.sig })) });
+export const signStorageRedeem = async (account: Signer, tokens: readonly StorageToken[], at = Date.now()): Promise<StorageRedeem> => {
+  if (tokens.length < 1 || tokens.length > TOKEN_BATCH_MAX) throw new Error('redeem 1 to ' + TOKEN_BATCH_MAX + ' tokens at a time');
+  if (new Set(tokens.map((t) => t.nonce)).size !== tokens.length) throw new Error('the same token is in the batch twice');
+  return signObject(account, 'storage_redeem', { v: 1, at: Math.floor(at), tokens: tokens.map((t) => ({ nonce: t.nonce, sig: t.sig })) });
+};
 
 /**
  * The storage account of a Ghost ID: an Ed25519 seed from the Ghost ID's (deterministic) signature over a fixed
