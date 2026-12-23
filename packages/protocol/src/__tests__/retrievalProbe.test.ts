@@ -207,6 +207,13 @@ describe('hot rating (proposed, not a gate)', () => {
     expect(hotRating(score(0.98, 1), 30).rating).toBeCloseTo(0.882, 3);
     expect(hotRating(score(1, 3), 30).qualifies).toBe(false);
   });
+    it('refuses a trim that empties the sample instead of returning NaN', () => {
+    const xs = [1, 2, 3, 4, 5];
+    for (const trim of [0.5, 0.9, -0.1, NaN, Infinity]) expect(() => trimmedMedian(xs, trim)).toThrow(/trim/);
+    expect(() => trimmedMedian([1, NaN, 3])).toThrow(/finite/);
+    expect(trimmedMedian([])).toBeNaN();
+    expect(trimmedMedian(xs, 0)).toBe(3);
+  });
   it('waits for the minimum age', () => {
     expect(hotRating(score(1, 0), 3)).toMatchObject({ qualifies: false, reason: `seen 3 of ${HOT_MIN_AGE_DAYS} days` });
   });

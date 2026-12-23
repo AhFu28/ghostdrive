@@ -244,6 +244,8 @@ function median(xs: readonly number[]): number {
 
 /** The median after dropping `trim` of the values from each end (only when there are at least 5). */
 export function trimmedMedian(xs: readonly number[], trim = SCORE_TRIM): number {
+  if (!Number.isFinite(trim) || trim < 0 || trim >= 0.5) throw new RangeError('trimmedMedian: trim must be at least 0 and below 0.5');
+  if (xs.some((x) => !Number.isFinite(x))) throw new RangeError('trimmedMedian: samples must be finite');
   if (!xs.length) return NaN;
   const s = [...xs].sort((a, b) => a - b);
   const cut = s.length >= 5 ? Math.floor(s.length * trim) : 0;
