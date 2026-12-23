@@ -228,6 +228,32 @@ describe('buying space', () => {
   const payment = (req: { payTo: string; resource: string; maxAmountRequired: string }, nonce: string) =>
     Buffer.from(JSON.stringify({ x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload: { signature: '0x', permit: { owner: '0x01', spender: '0xfa', value: req.maxAmountRequired, nonce, deadline: '9999999999' }, payTo: req.payTo, resource: req.resource } })).toString('base64');
 
+  it('a slow buy body does not block the next buy behind it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'broker-'));
+    dirs.push(dir);
+    const payments = fakePayments();
+    const b = new StorageBroker({ dir, port: 0, cold: memoryCold(), freeBytes: 10_000, segmentBytes: 1 << 20, flushAfterMs: 60_000, payments });
+    await b.start();
+    const me = await Identity.fromSeed(new Uint8Array(32).fill(23));
+    const body = JSON.stringify({ request: await signStorageBuy(me, { tier: 'hot', bytes: 1e9, months: 1 }) });
+    const socket = connect(b.port, '127.0.0.1');
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', resolve);
+        socket.once('error', reject);
+      });
+      const eol = String.fromCharCode(13, 10);
+      const head = ['POST /storage/buy HTTP/1.1', 'Host: 127.0.0.1', 'Content-Type: application/json', 'Content-Length: ' + body.length, 'Connection: close', '', ''].join(eol);
+      socket.write(head + body.slice(0, 10)); // headers + half a body, then hold
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const ask = await fetch('http://127.0.0.1:' + b.port + '/storage/buy', { method: 'POST', body, signal: AbortSignal.timeout(2_000) });
+      expect(ask.status).toBe(402);
+    } finally {
+      socket.destroy();
+      await b.stop();
+    }
+  });
+
   it('quotes with 402 in x402 terms, grants the space once the payment settles, and never twice for one payment', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'broker-'));
     dirs.push(dir);

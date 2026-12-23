@@ -402,21 +402,28 @@ export class StorageBroker {
   }
 
   /** One buy at a time: a payment is settled and granted before the next one is looked at. */
-  private buy(req: IncomingMessage): Promise<{ code: number; body: unknown }> {
-    const run = this.buying.then(() => this.buyOnce(req));
+  private async buy(req: IncomingMessage): Promise<{ code: number; body: unknown }> {
+    // Read the body before queueing: a slow or partial body (unauthenticated,
+    // no read timeout) must not hold the queue head while complete buys behind
+    // it wait unread. Validation still runs at dequeue, so its TTL is judged
+    // then, not when the body arrived.
+    const body = (await readJson(req)) as { request?: StorageBuy } | null;
+    const header = String(req.headers['x-payment'] ?? '');
+    const run = this.buying.then(() => this.buyOnce(body, header));
     this.buying = run.catch(() => undefined);
     return run;
   }
 
-  private async buyOnce(req: IncomingMessage): Promise<{ code: number; body: unknown }> {
+  private async buyOnce(
+    body: { request?: StorageBuy } | null,
+    header: string,
+  ): Promise<{ code: number; body: unknown }> {
     if (!this.o.payments) return { code: 503, body: { error: 'buying space is not open here yet' } };
-    const body = (await readJson(req)) as { request?: StorageBuy } | null;
     const signed = body?.request;
     const problem = await storageRequestProblem(signed, 'storage_buy', this.now());
     if (problem || !signed) return { code: 401, body: { error: problem ?? 'sign the request with your Ghost ID' } };
     if (this.bought.has(signed.sig.slice(0, 32))) return { code: 409, body: { error: 'this purchase was already made' } };
     const requirement = this.requirementFor(signed);
-    const header = String(req.headers['x-payment'] ?? '');
     if (!header) return { code: 402, body: { x402Version: 1, accepts: [requirement], error: 'payment required' } };
     let paid: { payload?: { payTo?: string; resource?: string; permit?: { value?: string } } };
     try { paid = JSON.parse(Buffer.from(header, 'base64').toString('utf8')) as typeof paid; } catch { return { code: 402, body: { x402Version: 1, accepts: [requirement], error: 'the payment header is not readable' } }; }
