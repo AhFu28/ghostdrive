@@ -204,6 +204,51 @@ describe('storage broker', () => {
   });
 });
 
+describe('cold copy hedge', () => {
+  it('a hanging first copy does not hold the read: the second copy answers after coldHedgeMs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'broker-hedge-'));
+    dirs.push(dir);
+    const base = memoryCold();
+    let gating = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const reads: string[] = [];
+    const cold: ColdStore = {
+      put: (segment) => base.put(segment),
+      read: async (url, start, end) => {
+        reads.push(url);
+        if (gating && url.startsWith('mem://1/')) await gate;
+        return base.read(url, start, end);
+      },
+    };
+    const b = new StorageBroker({ dir, port: 0, cold, freeBytes: 10_000, segmentBytes: 1024 * 1024, flushAfterMs: 60_000, coldHedgeMs: 10 });
+    await b.start();
+    try {
+      const me = await Identity.fromSeed(new Uint8Array(32).fill(11));
+      const [blk] = await blocks(77, 1, 300);
+      const req = await signStoragePut(me, [{ cid: blk!.cid, size: blk!.bytes.length }], Date.now(), 'cold');
+      const putRes = await fetch(`http://127.0.0.1:${b.port}/storage/put`, {
+        method: 'POST',
+        headers: { 'X-Ghost-Request': Buffer.from(JSON.stringify(req)).toString('base64url') },
+        body: Buffer.from(blk!.bytes) as BodyInit,
+      });
+      expect(putRes.status).toBe(200);
+      await b.flushCold(true);
+      gating = true;
+      const started = Date.now();
+      const got = await fetch(`http://127.0.0.1:${b.port}/storage/block/${blk!.cid}`);
+      expect(got.status).toBe(200);
+      expect(new Uint8Array(await got.arrayBuffer())).toEqual(blk!.bytes);
+      // Answered while the first copy is still gated (serially this waits out its 30 s timeout).
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(reads).toHaveLength(2);
+    } finally {
+      release();
+      await b.stop();
+    }
+  });
+});
+
 describe('buying space', () => {
   const POOL = '0x00000000000000000000000000000000000000aa';
   /** The facilitator in memory: settles a payment once, by its permit nonce, and says why it refuses. */
