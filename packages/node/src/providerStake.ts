@@ -95,7 +95,15 @@ export async function restakeTo(
   const w = o.walletClient;
   const allowance = await pub.readContract({ address: token, abi: ERC20, functionName: 'allowance', args: [me, registry] });
   if (allowance < plan.topUp) await pub.waitForTransactionReceipt({ hash: await w.writeContract({ address: token, abi: ERC20, functionName: 'approve', args: [registry, plan.topUp], account: w.account, chain: w.chain }) });
-  await pub.waitForTransactionReceipt({ hash: await w.writeContract({ address: registry, abi: REGISTRY, functionName: 'addStake', args: [plan.topUp], account: w.account, chain: w.chain }) });
+  const hash = await w.writeContract({ address: registry, abi: REGISTRY, functionName: 'addStake', args: [plan.topUp], account: w.account, chain: w.chain });
+  try {
+    await pub.waitForTransactionReceipt({ hash });
+  } catch {
+    // Broadcast but unreadable (RPC error, or pending past the timeout in congestion): the
+    // top-up may still mine, so report it sent. The weekly cap counts it, and the next check
+    // does not send a second full top-up against a stake read that has not risen yet.
+    return { state: plan.state, stake: p.stake, minStake, sent: plan.topUp, reason: 'its receipt is not readable yet; counting it against the restake cap' };
+  }
   return { state: 'listed', stake: p.stake + plan.topUp, minStake, sent: plan.topUp };
 }
 
@@ -130,7 +138,7 @@ export class StakeWatch {
       if (allowed) {
         try {
           r = await restakeTo(this.o, ['unlisted']);
-          if (r.sent > 0n) { this.restakes.push(this.now()); this.capSaid = false; this.o.log?.(`provider: restaked ${r.sent}; listed again with a bond of ${r.stake}`); }
+          if (r.sent > 0n) { this.restakes.push(this.now()); this.capSaid = false; this.o.log?.(r.reason ? `provider: restaked ${r.sent} but ${r.reason}` : `provider: restaked ${r.sent}; listed again with a bond of ${r.stake}`); }
           else if (r.reason && r.state !== this.said) this.o.log?.(`provider: cannot restake — ${r.reason}`);
         } catch (err) {
           this.o.log?.(`provider: restake failed (${err instanceof Error ? err.message.split('\n')[0] : String(err)})`);
