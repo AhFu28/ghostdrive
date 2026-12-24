@@ -323,20 +323,42 @@ export class DocStore {
     // The blocks are gathered before taking the document's turn: a merge whose blocks came inline must not wait
     // behind another import's network fetch (a presence blob carries none, and its fetch can take seconds).
     const gathered = new Map<string, Uint8Array>();
+    // Eight fetches at a time, not all at once: a head can list up to MAX_REMOTE_BLOCKS
+    // blocks, and an unbounded Promise.all starts every fetch (holding every result)
+    // even when one missing block already dooms the import — the other fetches keep
+    // running as orphan work until their deadlines, then are discarded, and the next
+    // presence round pays for them again. After the first failure no new fetch starts;
+    // in-flight fetches settle, then the first error is thrown.
     const gather = async (want: readonly string[]): Promise<void> => {
-      await Promise.all(want.filter((cid) => !gathered.has(cid)).map(async (cid) => {
-        const carried = remote.inline?.[cid];
-        if (typeof carried === 'string') {
+      const queue = want.filter((cid) => !gathered.has(cid));
+      let next = 0;
+      let failed = false;
+      let failure: unknown;
+      const worker = async (): Promise<void> => {
+        while (!failed && next < queue.length) {
+          const cid = queue[next++];
           try {
-            const bytes = base64urlDecode(carried);
-            if ((await cidOf(bytes)) === cid) { gathered.set(cid, bytes); return; }
-          } catch { /* a bad inline copy is fetched instead */ }
+            const carried = remote.inline?.[cid];
+            if (typeof carried === 'string') {
+              try {
+                const bytes = base64urlDecode(carried);
+                if ((await cidOf(bytes)) === cid) { gathered.set(cid, bytes); continue; }
+              } catch { /* a bad inline copy is fetched instead */ }
+            }
+            const got = await blocks.get(cid);
+            if (!got) throw new DocStoreError(`could not fetch document block ${cid}`);
+            if ((await cidOf(got)) !== cid) throw new DocStoreError(`block ${cid} does not match its CID`);
+            gathered.set(cid, got);
+          } catch (err) {
+            if (!failed) {
+              failed = true;
+              failure = err;
+            }
+          }
         }
-        const got = await blocks.get(cid);
-        if (!got) throw new DocStoreError(`could not fetch document block ${cid}`);
-        if ((await cidOf(got)) !== cid) throw new DocStoreError(`block ${cid} does not match its CID`);
-        gathered.set(cid, got);
-      }));
+      };
+      await Promise.all(Array.from({ length: Math.min(8, queue.length) }, () => worker()));
+      if (failed) throw failure;
     };
     const lacking = async (): Promise<string[] | undefined> => {
       const l = await this.load(remote.docId);
@@ -347,7 +369,7 @@ export class DocStore {
     return (async () => {
       const first = await lacking();
       if (!first) return false;
-      // Inline bytes first (no round trip), the rest from `blocks` all at once; each one is checked against its CID.
+      // Inline bytes first (no round trip), the rest from `blocks` eight at a time; each one is checked against its CID.
       await gather(first);
       return this.serial(remote.docId, async () => {
         const l = await this.load(remote.docId);
