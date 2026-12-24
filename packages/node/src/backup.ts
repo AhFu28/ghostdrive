@@ -41,6 +41,30 @@ export interface BackupStats {
   lastMirror: number;
 }
 
+/**
+ * Import announced backup documents four at a time. Sequentially, one document whose blocks
+ * are unreachable held every document behind it for its full network deadline — including
+ * identity:v1, whose import is what triggers the revoked-device re-read, and files:v1, which
+ * gates mirroring — and docSync awaits onRemote, so presence and serving waited too. There is
+ * no inter-document order to keep: DocStore serializes per docId, and importRemote gathers
+ * blocks before taking that doc's turn. Four, not all of them, because each import already
+ * fetches its blocks in parallel inside. Duplicate announcements of one doc import once,
+ * keeping the last head; a failed import does not drop the rest.
+ */
+export async function importAnnouncedDocs(
+  docs: Pick<DocStore, 'importRemote'>,
+  remote: readonly DocHead[],
+  network: Parameters<DocStore['importRemote']>[1],
+): Promise<void> {
+  const byDoc = new Map<string, DocHead>();
+  for (const h of remote) if (BACKUP_DOCS.includes(h.docId)) byDoc.set(h.docId, h);
+  const queue = [...byDoc.values()];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (next < queue.length) await docs.importRemote(queue[next++]!, network).catch(() => false);
+  }));
+}
+
 export class BackupMirror {
   readonly docs: DocStore;
   readonly sync: DocSync;
@@ -54,12 +78,7 @@ export class BackupMirror {
     this.sync = new DocSync(node.libp2p, {
       keys: node.keys,
       localHeads: async () => Promise.all(BACKUP_DOCS.map((d) => this.docs.head(d))),
-      onRemote: async (remote: readonly DocHead[]) => {
-        for (const h of remote) {
-          if (!BACKUP_DOCS.includes(h.docId)) continue;
-          await this.docs.importRemote(h, node.network).catch(() => false);
-        }
-      },
+      onRemote: async (remote: readonly DocHead[]) => { await importAnnouncedDocs(this.docs, remote, node.network); },
       ...(options.discoverEveryMs ? { discoverEveryMs: options.discoverEveryMs } : {}),
       refuse: (peer) => this.revokedPeers.has(peer.toString()),
     });
