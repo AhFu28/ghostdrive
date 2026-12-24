@@ -36,3 +36,36 @@ describe('vault index records are bound to their storage key', () => {
     expect((await index.get('bafyB'))?.name).toBe('b.txt');
   });
 });
+describe('vault index list concurrency', () => {
+  it('decrypts sixteen at a time, skips corrupt, never opens other-keyId records, keeps created order', async () => {
+    const { keys, kv } = await setup();
+    for (let i = 0; i < 32; i++) {
+      const e = { cid: `bafy${i}`, name: `f${i}.txt`, mime: 'text/plain', size: 1, chunks: 1, created: i };
+      await kv.put(`${keys.keyId}:bafy${i}`, { keyId: keys.keyId, sealed: base64urlEncode(await keys.sealJSON(e)) });
+    }
+    await kv.put(`${keys.keyId}:corrupt`, { keyId: keys.keyId, sealed: base64urlEncode(new Uint8Array([1, 2, 3])) });
+    const other = { cid: 'bafyOther', name: 'other.txt', mime: 'text/plain', size: 1, chunks: 1, created: 999 };
+    await kv.put(`other:bafyOther`, { keyId: 'other', sealed: base64urlEncode(await keys.sealJSON(other)) });
+    let started = 0;
+    let active = 0;
+    let peak = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const gated = Object.create(keys) as KeyRing;
+    gated.openJSON = async (bytes: Uint8Array) => {
+      started += 1;
+      active += 1;
+      peak = Math.max(peak, active);
+      await gate;
+      try { return await keys.openJSON(bytes); } finally { active -= 1; }
+    };
+    const listing = new VaultIndex(kv, gated).list();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(started).toBe(16); // main opened exactly one before the gate
+    expect(peak).toBe(16);
+    release();
+    const entries = await listing;
+    expect(entries.map((e) => e.created)).toEqual(Array.from({ length: 32 }, (_, i) => 31 - i));
+    expect(started).toBe(33); // 32 valid + 1 corrupt; the other-keyId record was never opened
+  });
+});
