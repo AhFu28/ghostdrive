@@ -23,6 +23,7 @@ import type { Account, Address, Chain, PublicClient, Transport, WalletClient } f
 import { SEGMENT_SIZE, type ErasureLayout } from '@ghostdrive/protocol';
 import { shardCidsOf, type ProviderDeal, type ProviderService } from './provider.js';
 import { PROVIDER_ID_PROTOCOL, serveProviderId } from './endpointProof.js';
+import { serialized } from './accountQueue.js';
 
 export const DEAL_OFFER_PROTOCOL = '/ghostdrive/deal-offer/1.0.0';
 const MAX_FRAME = 4 * 1024 * 1024; // a layout lists every CID of the shard set: about 1 MB per 3 GB of data
@@ -478,6 +479,10 @@ export class DealIntake {
     let tx: `0x${string}` | undefined;
     let sentNonce: number | undefined;
     try {
+      // Approve, the sent-nonce read, and acceptDeal all inside the per-account nonce
+      // queue: provider proofs/withdraws and restakes share this wallet, and the
+      // explicit nonce below is only safe if no other send can take it in between.
+      const receipt = await serialized(walletClient.account.address, async () => {
       if (stake > 0n) {
         const approve = await walletClient.writeContract({ address: token, abi: ERC20_ABI, functionName: 'approve', args: [escrow, stake], chain: walletClient.chain });
         await publicClient.waitForTransactionReceipt({ hash: approve });
@@ -485,7 +490,8 @@ export class DealIntake {
       // the accept's nonce, so a later check can tell an accept still waiting from one another transaction replaced
       sentNonce = await (async () => publicClient.getTransactionCount({ address: walletClient.account.address, blockTag: 'pending' }))().catch(() => undefined);
       tx = await walletClient.writeContract({ address: escrow, abi: ESCROW_ABI, functionName: 'acceptDeal', args: [dealId], chain: walletClient.chain, ...(sentNonce !== undefined ? { nonce: sentNonce } : {}) });
-      const receipt = await publicClient.waitForTransactionReceipt({ hash: tx });
+        return publicClient.waitForTransactionReceipt({ hash: tx });
+      });
       if (receipt.status !== 'success') return refuse('acceptDeal reverted', this.retryMs(), 'accept');
     } catch (err) {
       // The accept was sent but its receipt did not come (a timeout, an RPC error): it is followed until it settles,
