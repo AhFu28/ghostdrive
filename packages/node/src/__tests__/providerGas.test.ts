@@ -71,4 +71,28 @@ describe('new deals and gas', () => {
     expect(sent.length).toBe(1);
     expect(watch.last?.low).toBe(false);
   });
+
+  it('a broadcast top-up whose receipt is unreadable still counts against the hourly limit', async () => {
+    const balance = proofGas(32) * 6_000_000n * 5n; // 5 h for one hot deal, and the top-up never lands
+    const sent: bigint[] = [];
+    const publicClient = {
+      getBalance: async () => balance,
+      getGasPrice: async () => 6_000_000n,
+      waitForTransactionReceipt: async () => { throw new Error('receipt not readable yet'); },
+    };
+    const funder = { account: { address: '0x00000000000000000000000000000000000000f0' }, chain: undefined, sendTransaction: async ({ value }: { value: bigint }) => { sent.push(value); return '0x1' as const; } };
+    let t = 0;
+    const watch = new GasWatch({
+      publicClient: publicClient as never, wallet: '0x00000000000000000000000000000000000000a1', commitments: () => [hot],
+      funder: funder as never, topUpWei: 10n ** 15n, now: () => t, log: () => {},
+    });
+    await watch.check(); // broadcast, but the receipt throws
+    expect(sent.length).toBe(1);
+    t += 5 * 60_000;
+    await watch.check(); // the next 5-minute check must not send another
+    expect(sent.length).toBe(1);
+    t += 3_600_000;
+    await watch.check(); // past the hour, a second top-up is allowed again
+    expect(sent.length).toBe(2);
+  });
 });
