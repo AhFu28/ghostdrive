@@ -14,7 +14,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FAUCET_CHAIN_ID, FAUCET_EIP712_TYPES, FAUCET_REQUEST_TTL, faucetDomain, faucetRequestProblem } from '@ghostdrive/protocol';
 import { networkOf, requestIp } from './clientIp.js';
@@ -373,12 +373,36 @@ export async function viemFaucetChain(o: { rpc?: string; faucet: Hex; key: Hex }
 /** Makes the relayer key once, in an environment file only its owner can read; returns the address, never the key. */
 export async function makeFaucetKey(file: string): Promise<{ address: Hex; created: boolean }> {
   const { privateKeyToAccount } = await import('viem/accounts');
-  let text = '';
-  try { text = await readFile(file, 'utf8'); } catch { /* none yet */ }
-  const have = /^GHOSTDRIVE_FAUCET_KEY=(0x[0-9a-fA-F]{64})$/m.exec(text)?.[1];
-  if (have) return { address: privateKeyToAccount(have as Hex).address, created: false };
-  const key = `0x${randomBytes(32).toString('hex')}` as Hex;
-  await writeFile(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}GHOSTDRIVE_FAUCET_KEY=${key}\n`, { mode: 0o600 });
+  let text: string | null = null;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (err) {
+    // Only a missing file means "no key yet"; any other read error must not be treated as an
+    // empty file and overwritten.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (text !== null) {
+    // An existing assignment is recognized the way EnvironmentFile/dotenv read it — spaces around
+    // the =, optional quotes, CRLF — not only in the exact form this function writes. Recognizing
+    // only the exact form appended a second key and reported a new address to fund, while the
+    // relayer kept reading the first (or silently switched identity, stranding the old key's ETH).
+    const lines = [...text.matchAll(/^[ \t]*GHOSTDRIVE_FAUCET_KEY[ \t]*=.*$/gm)];
+    if (lines.length > 1) {
+      throw new Error('GHOSTDRIVE_FAUCET_KEY is set more than once in ' + file + '; remove the extra line(s) — refusing to append another key');
+    }
+    const line = lines[0]?.[0];
+    if (line !== undefined) {
+      const raw = line.slice(line.indexOf('=') + 1).trim();
+      const quoted = (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"));
+      const value = (quoted ? raw.slice(1, -1) : raw).trim();
+      if (!/^0x[0-9a-fA-F]{64}$/.test(value)) {
+        throw new Error('GHOSTDRIVE_FAUCET_KEY in ' + file + ' is set but is not a 0x + 64 hex key; fix or remove that line — refusing to append a second key');
+      }
+      return { address: privateKeyToAccount(value as Hex).address, created: false };
+    }
+  }
+  const key = ('0x' + randomBytes(32).toString('hex')) as Hex;
+  await appendFile(file, (text && !text.endsWith('\n') ? '\n' : '') + 'GHOSTDRIVE_FAUCET_KEY=' + key + '\n', { mode: 0o600 });
   await chmod(file, 0o600);
   return { address: privateKeyToAccount(key).address, created: true };
 }
