@@ -53,7 +53,13 @@ export class BackupMirror {
     this.docs = new DocStore({ automerge: Automerge, blocks: node.local, keys: node.keys, heads });
     this.sync = new DocSync(node.libp2p, {
       keys: node.keys,
-      localHeads: async () => Promise.all(BACKUP_DOCS.map((d) => this.docs.head(d))),
+      // One unreadable document (missing snapshot block, damaged head record) must not stop
+      // this node announcing every other document: DocSync calls localHeads for presence,
+      // exchange, and serving with no catch, and the failure is not cached, so a single bad
+      // head would wedge sync of the whole vault forever. Announce the heads that read, in
+      // order; the damaged document stays unsynced until repaired. BackupMirror has no log
+      // channel, so the skip is silent here.
+      localHeads: async () => Promise.allSettled(BACKUP_DOCS.map((d) => this.docs.head(d)))).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])),
       onRemote: async (remote: readonly DocHead[]) => {
         for (const h of remote) {
           if (!BACKUP_DOCS.includes(h.docId)) continue;
