@@ -31,14 +31,37 @@ export interface OutboxItem {
 
 export type OutboxView = OutboxItem & { readonly id: string; readonly state: 'scheduled' | 'pending' };
 
-async function readAll<T>(dir: string): Promise<Map<string, T>> {
+const READ_CONCURRENCY = 16;
+
+/** Map file names sixteen at a time, results in input order: the reads overlap their I/O wait
+ * instead of queueing behind each other, while parsing stays on this one thread. */
+async function mapNames<T>(names: readonly string[], fn: (name: string) => Promise<T>): Promise<T[]> {
+  const results = new Array<T>(names.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(READ_CONCURRENCY, names.length) }, async () => {
+    while (next < names.length) {
+      const i = next;
+      next += 1;
+      results[i] = await fn(names[i] as string);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/** Every .json file in `dir` parsed, sixteen reads at a time; the Map keeps readdir order and
+ * damaged files are skipped. `read` is injectable so tests can gate the reads. */
+export async function readAll<T>(
+  dir: string,
+  read: (path: string) => Promise<string> = (path) => readFile(path, 'utf8'),
+): Promise<Map<string, T>> {
   const out = new Map<string, T>();
   let names: string[] = [];
   try { names = await readdir(dir); } catch { return out; }
-  for (const n of names) {
-    if (!n.endsWith('.json')) continue;
-    try { out.set(n.slice(0, -5), JSON.parse(await readFile(join(dir, n), 'utf8')) as T); } catch { /* skip damaged */ }
-  }
+  const parsed = await mapNames(names.filter((n) => n.endsWith('.json')), async (n) => {
+    try { return { id: n.slice(0, -5), value: JSON.parse(await read(join(dir, n))) as T }; } catch { return null; /* skip damaged */ }
+  });
+  for (const p of parsed) if (p) out.set(p.id, p.value);
   return out;
 }
 
@@ -93,14 +116,14 @@ export class Inbox {
     const index = new Map<string, { from: string; bytes: number }>();
     let names: string[] = [];
     try { names = await readdir(this.dir); } catch { /* none yet */ }
-    for (const n of names) {
-      if (!n.endsWith('.json')) continue;
+    const entries = await mapNames(names.filter((n) => n.endsWith('.json')), async (n) => {
       try {
         const raw = await readFile(join(this.dir, n), 'utf8');
         const item = JSON.parse(raw) as InboxItem;
-        index.set(n.slice(0, -5), { from: (item.envelope?.from ?? '').toLowerCase(), bytes: Buffer.byteLength(raw) });
-      } catch { index.set(n.slice(0, -5), { from: '', bytes: 0 }); }
-    }
+        return { id: n.slice(0, -5), from: (item.envelope?.from ?? '').toLowerCase(), bytes: Buffer.byteLength(raw) };
+      } catch { return { id: n.slice(0, -5), from: '', bytes: 0 }; }
+    });
+    for (const e of entries) index.set(e.id, { from: e.from, bytes: e.bytes });
     this.perSender = new Map();
     this.bytes = 0;
     for (const v of index.values()) { this.perSender.set(v.from, (this.perSender.get(v.from) ?? 0) + 1); this.bytes += v.bytes; }
