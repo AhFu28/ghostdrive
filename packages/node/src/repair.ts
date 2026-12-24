@@ -210,11 +210,23 @@ export async function deliverTicket(
     changed = true;
   }
   const sent = new Set(r.sentTo ?? []);
+  // One attempt per delegate per pass, four at a time: sending sequentially per shard made
+  // one offline delegate's 30s timeout delay every later delegate, and a provider holding
+  // several shards paid that timeout again on each of its shards in the same pass.
+  const pending = new Map<string, string>();
   for (const s of r.body.shards) {
-    if (!s.provider || !s.endpoint || sent.has(s.provider) || !r.delegates.includes(s.provider)) continue;
-    const reply = await send(s.endpoint, r.ticket).catch(() => ({ accepted: false }));
-    if (reply.accepted) { sent.add(s.provider); changed = true; }
+    if (!s.provider || !s.endpoint || sent.has(s.provider) || !r.delegates.includes(s.provider) || pending.has(s.provider)) continue;
+    pending.set(s.provider, s.endpoint);
   }
+  const queue = [...pending];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (next < queue.length) {
+      const [provider, endpoint] = queue[next++]!;
+      const reply = await send(endpoint, r.ticket).catch(() => ({ accepted: false }));
+      if (reply.accepted) { sent.add(provider); changed = true; }
+    }
+  }));
   r.sentTo = [...sent];
   return changed;
 }
