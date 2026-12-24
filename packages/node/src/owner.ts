@@ -178,8 +178,29 @@ export function setsForEscrow(cfg: Pick<OwnerConfig, 'escrow' | 'sets'>, escrow:
   return { sets, moved };
 }
 
+export class OwnerConfigDamagedError extends Error {
+  constructor(path: string, cause: unknown) {
+    super(`owner.json at ${path} is damaged or unreadable and was not overwritten: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = 'OwnerConfigDamagedError';
+  }
+}
+
 export async function readOwnerConfig(repoPath: string): Promise<OwnerConfig | null> {
-  try { return fromJson(JSON.parse(await readFile(ownerFile(repoPath), 'utf8')) as OwnerJson); } catch { return null; }
+  const path = ownerFile(repoPath);
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null; // not set up yet
+    throw new OwnerConfigDamagedError(path, err);
+  }
+  try {
+    return fromJson(JSON.parse(text) as OwnerJson);
+  } catch (err) {
+    // A damaged file is not an absent one: reading it as null lets the next persist overwrite
+    // the only deal-per-shard record, silently destroying a salvageable file.
+    throw new OwnerConfigDamagedError(path, err);
+  }
 }
 
 const held = new Map<string, Promise<void>>();
