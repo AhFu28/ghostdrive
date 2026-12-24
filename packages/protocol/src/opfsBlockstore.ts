@@ -141,6 +141,8 @@ export interface MigrationReport {
   readonly present: number;
   /** CIDs whose stored bytes did not hash to their CID. They are not copied, and not deleted from the source. */
   readonly corrupt: readonly string[];
+  /** CIDs whose copy threw (quota, read error, stray key); a retry attempts them again. */
+  readonly failed: readonly string[];
 }
 
 /**
@@ -154,18 +156,34 @@ export async function migrateBlocks(
 ): Promise<MigrationReport> {
   let copied = 0; let present = 0; let done = 0;
   const corrupt: string[] = [];
+  const failed: string[] = [];
   for await (const cid of from.keys()) {
+    // One block's failure (quota on put, a read error, a stray key) must not abort the
+    // migration: keys() order is deterministic, so aborting would wedge every retry on
+    // the same block and the blocks behind it would never migrate. Record it in
+    // `failed` and move on; a retry copies exactly what is still missing.
+    try {
+      if (await to.has(cid)) {
+        present += 1;
+      } else {
+        const bytes = await from.get(cid);
+        if (bytes) {
+          if ((await cidOf(bytes)) !== cid) {
+            corrupt.push(cid);
+          } else {
+            await to.put(cid, bytes);
+            copied += 1;
+          }
+        }
+      }
+    } catch {
+      failed.push(cid);
+    }
     done += 1;
-    if (await to.has(cid)) { present += 1; continue; }
-    const bytes = await from.get(cid);
-    if (!bytes) continue;
-    if ((await cidOf(bytes)) !== cid) { corrupt.push(cid); continue; }
-    await to.put(cid, bytes);
-    copied += 1;
     if (done % 64 === 0) onProgress?.(done);
   }
   onProgress?.(done);
-  return { copied, present, corrupt };
+  return { copied, present, corrupt, failed };
 }
 
 /**
