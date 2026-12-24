@@ -13,7 +13,7 @@ import type { Libp2p, PeerId } from '@libp2p/interface';
 import { peerIdFromString } from '@libp2p/peer-id';
 import { multiaddr } from '@multiformats/multiaddr';
 import {
-  HOT_MIN_AGE_DAYS, LATENCY_BUCKETS, PROBE_SHARDS, ProbeBudget, SCORE_WINDOW_DAYS, hotRating, latencyBucket, nextProbeGap, planProbe,
+  HOT_MIN_AGE_DAYS, LATENCY_BUCKETS, PROBE_SHARDS, ProbeBudget, SCORE_WINDOW_DAYS, hotRating, latencyBucket, newerProbeReport, nextProbeGap, planProbe,
   epochSigner, probeDay, probeReportKey, probeShardOf, providerScores, shouldRepair, signProbeReport, verifyProbeReport,
   type HotRating, type ProbeConditions, type ProbeOutcome, type ProbeTally, type ProbeTarget, type ProviderScore,
   type Signer, type SignedProbeReport,
@@ -234,7 +234,9 @@ export class RetrievalProber {
     if (!s) return;
     const byKey = new Map(s.reports.map((r) => [`${r.signer}:${r.body.day}`, r] as const));
     for (const r of reports) {
-      byKey.set(`${r.signer}:${r.body.day}`, r);
+      const key = `${r.signer}:${r.body.day}`;
+      const kept = byKey.get(key);
+      byKey.set(key, kept ? newerProbeReport(kept, r) : r);
       for (const t of r.body.results) s.seen[t.p] = Math.min(s.seen[t.p] ?? Infinity, r.body.day * 86_400_000);
     }
     const oldest = probeDay(this.now()) - SCORE_WINDOW_DAYS;
