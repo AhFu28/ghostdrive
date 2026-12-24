@@ -81,14 +81,14 @@ export class RendezvousClient {
       .sort((a, b) => Number(this.servers.has(b.toString())) - Number(this.servers.has(a.toString())));
   }
 
-  async ask(server: PeerId, key: string, register: { blob: Uint8Array; addrs: readonly string[] } | null, timeoutMs = 10_000): Promise<RendezvousEntry[]> {
+  async ask(server: PeerId, key: string, register: { blob: Uint8Array; addrs: readonly string[] } | null, timeoutMs = 10_000): Promise<RendezvousEntry[] | null> {
     const signal = AbortSignal.timeout(timeoutMs);
     let stream: Stream | undefined;
     try {
       stream = await openStream(this.node, server, RENDEZVOUS_PROTOCOL, { signal });
     } catch (err) {
       if ((err as Error).name === 'UnsupportedProtocolError') this.refused.add(server.toString());
-      return [];
+      return null;
     }
     this.stats.asked += 1;
     try {
@@ -100,7 +100,7 @@ export class RendezvousClient {
       await lp.write(te.encode(JSON.stringify(req)), { signal });
       const reply: unknown = JSON.parse(td.decode((await lp.read({ signal })).subarray()));
       await stream.close().catch(() => undefined);
-      if (!isReply(reply)) return [];
+      if (!isReply(reply)) return null;
       this.servers.add(server.toString());
       const me = this.node.peerId.toString();
       const out = reply.peers.filter((p) => p.id !== me);
@@ -115,9 +115,39 @@ export class RendezvousClient {
       return out;
     } catch {
       stream.abort(new Error('rendezvous failed'));
-      return [];
+      return null;
     }
   }
 }
 
 export const decodeBlob = (blob: string): Uint8Array => base64urlDecode(blob);
+
+
+/** The part of RendezvousClient the publish/collect walks below need; `ask` answers null when the
+ * server never answered, and an empty list when it answered with nobody under the key. */
+export interface RendezvousAsker<S> {
+  candidates(): readonly S[];
+  ask(server: S, key: string, register: { blob: Uint8Array; addrs: readonly string[] } | null, timeoutMs?: number): Promise<RendezvousEntry[] | null>;
+}
+
+/** File `blob` under `key` with up to six candidates until two servers have actually answered;
+ * a dead known relay ranked first must not be counted as filed. Returns how many answered. */
+export async function publishRendezvous<S>(client: RendezvousAsker<S>, key: string, blob: Uint8Array): Promise<number> {
+  let filed = 0;
+  for (const server of client.candidates().slice(0, 6)) {
+    if (filed >= 2) break;
+    const answer = await client.ask(server, key, { blob, addrs: [] }, 8000);
+    if (answer !== null) filed += 1;
+  }
+  return filed;
+}
+
+/** Ask up to four candidates for the blobs under `key`, stopping at the first server that actually
+ * answers — including a legitimately empty answer — instead of giving up on a dead first relay. */
+export async function collectRendezvous<S>(client: RendezvousAsker<S>, key: string): Promise<Uint8Array[]> {
+  for (const server of client.candidates().slice(0, 4)) {
+    const entries = await client.ask(server, key, null, 8000);
+    if (entries !== null) return entries.map((e) => decodeBlob(e.blob));
+  }
+  return [];
+}
