@@ -246,3 +246,69 @@ describe('deal wallets', () => {
     expect(await p.take('file-1', 1n)).not.toBeNull();
   });
 });
+
+
+describe('deal wallet top-up resume', () => {
+  const dueState = (): DealWalletState => ({
+    next: 1,
+    v: 2,
+    wallets: [{ index: 0, address: dealWalletAccount(KEY, 0).address, fundAt: 0, funded: '0', sets: [], busy: false }],
+  });
+  const failTransferAt = (chain: ReturnType<typeof fakeChain>, failAt: number): void => {
+    const orig = chain.main.writeContract;
+    let calls = 0;
+    chain.main.writeContract = async (args) => {
+      calls += 1;
+      if (calls === failAt) throw new Error('token send failed');
+      return orig(args);
+    };
+  };
+
+  it('does not re-send the ETH when the token send fails after it landed', async () => {
+    const chain = fakeChain();
+    failTransferAt(chain, 1);
+    const state = dueState();
+    const { p } = pool(chain, state, { poolSize: 1 });
+    await expect(p.tick()).rejects.toThrow('token send failed');
+    expect(chain.sent.filter((s) => s.kind === 'eth')).toHaveLength(1);
+    await p.tick();
+    // On main the retry sends the fixed ETH top-up again (2 eth sends).
+    expect(chain.sent.filter((s) => s.kind === 'eth')).toHaveLength(1);
+    const w = state.wallets[0] as NonNullable<(typeof state.wallets)[0]>;
+    expect(w.fundAt).toBeNull();
+    expect(chain.tokens.get(w.address.toLowerCase())).toBe(BigInt(w.funded));
+    expect(BigInt(w.funded)).toBeGreaterThan(0n);
+  });
+
+  it('resumes a multi-denomination top-up from the denomination that failed', async () => {
+    const chain = fakeChain();
+    failTransferAt(chain, 2);
+    const state = dueState();
+    const { p } = pool(chain, state, { poolSize: 1, topUp: 30_000_000n });
+    await expect(p.tick()).rejects.toThrow('token send failed');
+    expect(chain.sent.filter((s) => s.kind === 'token')).toHaveLength(1);
+    await p.tick();
+    const tokenSends = chain.sent.filter((s) => s.kind === 'token');
+    // Only the failed denomination is sent on the retry: two successful transfers totalling the
+    // top-up, not the first denomination repeated (main: three transfers, balance over target).
+    expect(tokenSends).toHaveLength(2);
+    expect(tokenSends.reduce((n, s) => n + s.amount, 0n)).toBe(30_000_000n);
+    expect(chain.sent.filter((s) => s.kind === 'eth')).toHaveLength(1);
+    const w = state.wallets[0] as NonNullable<(typeof state.wallets)[0]>;
+    expect(w.funded).toBe('30000000');
+    expect(chain.tokens.get(w.address.toLowerCase())).toBe(30_000_000n);
+  });
+
+  it('sends nothing to a wallet whose balances already show the whole top-up', async () => {
+    const chain = fakeChain();
+    const state = dueState();
+    const w = state.wallets[0] as NonNullable<(typeof state.wallets)[0]>;
+    chain.eth.set(w.address.toLowerCase(), ETH_TOPUP_WEI);
+    chain.tokens.set(w.address.toLowerCase(), 10_000_000n);
+    const { p } = pool(chain, state, { poolSize: 1 });
+    await p.tick();
+    expect(chain.sent).toEqual([]);
+    expect(w.funded).toBe('10000000');
+    expect(w.fundAt).toBeNull();
+  });
+});
