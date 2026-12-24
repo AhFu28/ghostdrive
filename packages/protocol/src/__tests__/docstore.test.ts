@@ -148,6 +148,53 @@ describe('DocStore', () => {
     const huge: DocHead = { docId: 'notes:v1', heads: ['00'], changes: Array.from({ length: 600 }, () => 'bafk') };
     await expect(a.store.importRemote(huge)).rejects.toThrow(/too many blocks/);
   });
+
+  const fortyChanges = async (seed: number) => {
+    const a = await device(seed, 10_000);
+    for (let i = 0; i < 40; i++) {
+      await a.store.change<Notes>('notes:v1', (d) => { d['n' + i] = { title: 't' + i, body: '' }; });
+    }
+    return { a, head: await a.store.head('notes:v1', { inline: false }) };
+  };
+
+  it('fetches a remote head eight blocks at a time and still converges', async () => {
+    const { a, head } = await fortyChanges(11);
+    const b = await device(11, 10_000);
+    let inFlight = 0;
+    let peak = 0;
+    let started = 0;
+    const gated = {
+      get: async (cid: string) => {
+        started += 1;
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return a.blocks.get(cid);
+      },
+    } as unknown as MemoryBlockstore;
+    expect(await b.store.importRemote(head, gated)).toBe(true);
+    expect(started).toBe(40);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(Object.keys(await b.store.get<Notes>('notes:v1'))).toHaveLength(40);
+  });
+
+  it('stops starting fetches after the first missing block', async () => {
+    const { a, head } = await fortyChanges(12);
+    const b = await device(12, 10_000);
+    let started = 0;
+    const missingFirst = {
+      get: async (cid: string) => {
+        started += 1;
+        if (started === 1) return undefined;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return a.blocks.get(cid);
+      },
+    } as unknown as MemoryBlockstore;
+    await expect(b.store.importRemote(head, missingFirst)).rejects.toThrow(/could not fetch document block/);
+    expect(started).toBeLessThanOrEqual(8);
+  });
 });
 
 function cid0(head: DocHead): string { return head.changes[0] ?? head.snapshot ?? ''; }
