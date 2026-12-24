@@ -506,24 +506,56 @@ export class NetworkBlockstore implements Blockstore {
 
   /** Last resort for one block: providers from the DHT, striped like connected peers. */
   private async fromDht(w: Waiter): Promise<void> {
+    const providers: PeerId[] = [];
     try {
-      const providers: PeerId[] = [];
-      const signal = AbortSignal.timeout(Math.max(1000, w.deadline - Date.now()));
+      // Collection gets at most half the remaining deadline, and a collection error keeps the
+      // providers already yielded: before, the lookup stream held the whole deadline signal in
+      // the same try as the fetch loop, so a stream hanging to abort discarded a healthy
+      // provider it had already produced and the waiter settled undefined.
+      const collectMs = Math.max(250, Math.floor((w.deadline - Date.now()) / 2));
+      const signal = AbortSignal.timeout(collectMs);
       for await (const prov of this.node.contentRouting.findProviders(CID.parse(w.cid), { signal })) {
         if (prov.id.equals(this.node.peerId) || w.tried.has(prov.id.toString())) continue;
         if (prov.multiaddrs.length > 0) await this.node.peerStore.merge(prov.id, { multiaddrs: prov.multiaddrs }).catch(() => undefined);
         providers.push(prov.id);
         if (providers.length >= this.fanout) break;
       }
-      for (const p of rendezvousOrder(w.cid, providers)) {
-        if (Date.now() > w.deadline) break;
-        w.tried.add(p.toString());
-        if (w.settled) return;
-        const block = (await this.exchange.fetchManyFrom(p, [w.cid], Math.max(1000, w.deadline - Date.now()))).get(w.cid);
-        if (block) { await this.settle(w, block, p.toString()); return; }
-      }
     } catch {
-      // DHT lookups time out routinely on small networks
+      // Keep whatever was collected; the fetch below is what matters.
+    }
+    // Ask providers in parallel waves of four, in rendezvous order: serially, the first dead
+    // provider burned the whole remaining budget alone and a healthy one behind it was never
+    // asked. A wave costs at most four extra requests to foreign peers; the first verified
+    // block wins and the losers are aborted.
+    const ordered = rendezvousOrder(w.cid, providers);
+    for (let i = 0; i < ordered.length && !w.settled; i += 4) {
+      if (i > 0 && Date.now() > w.deadline) break;
+      const wave = ordered.slice(i, i + 4);
+      const controllers = wave.map(() => new AbortController());
+      const attempts = wave.map(async (p, j) => {
+        w.tried.add(p.toString());
+        try {
+          const budget = Math.max(1000, w.deadline - Date.now());
+          const block = (await this.exchange.fetchManyFrom(p, [w.cid], budget, { signal: controllers[j]!.signal })).get(w.cid);
+          return block ? { peer: p, block } : undefined;
+        } catch {
+          return undefined;
+        }
+      });
+      let remaining = attempts.length;
+      const winner = await new Promise<{ peer: PeerId; block: Uint8Array } | undefined>((resolve) => {
+        for (const attempt of attempts) {
+          void attempt.then((result) => {
+            if (result) resolve(result);
+            else if (--remaining === 0) resolve(undefined);
+          });
+        }
+      });
+      for (const controller of controllers) controller.abort();
+      if (winner && !w.settled) {
+        await this.settle(w, winner.block, winner.peer.toString());
+        return;
+      }
     }
     w.dht = false;
     if (w.inflight.size === 0) await this.settle(w, undefined);
