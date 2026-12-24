@@ -107,15 +107,25 @@ export class VaultIndex {
 
   /** Lists only entries sealed by this key ring; other wallets' entries on the same device stay opaque. */
   async list(): Promise<VaultEntry[]> {
-    const out: VaultEntry[] = [];
-    for (const rec of await this.kv.values()) {
-      if (rec.keyId !== this.keys.keyId) continue;
-      try {
-        // a v2 record opens only under the storage key it was sealed for
-        if (rec.v === 2 && rec.cid) out.push(await this.open(rec, this.key(rec.cid)));
-        else out.push(await this.keys.openJSON<VaultEntry>(base64urlDecode(rec.sealed)));
-      } catch { /* skip corrupt */ }
-    }
-    return out.sort((a, b) => b.created - a.created);
+    const records = (await this.kv.values()).filter((rec) => rec.keyId === this.keys.keyId);
+    // Decrypt sixteen at a time instead of one by one: listing is a hot path (GET /v1/ls, add
+    // dedupe, memory listFiles) and a 5000-file vault paid 5000 sequential AES-GCM opens after
+    // the KV read, though the result is sorted at the end anyway. Other read paths already pool
+    // at 16/32/6. Corrupt records are still skipped, other-keyId records never opened, and no
+    // binding check is added here.
+    const opened = new Array<VaultEntry | undefined>(records.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(16, records.length) }, async () => {
+      while (next < records.length) {
+        const i = next++;
+        const rec = records[i]!;
+        try {
+          // a v2 record opens only under the storage key it was sealed for
+          if (rec.v === 2 && rec.cid) opened[i] = await this.open(rec, this.key(rec.cid));
+          else opened[i] = await this.keys.openJSON<VaultEntry>(base64urlDecode(rec.sealed));
+        } catch { /* skip corrupt */ }
+      }
+    }));
+    return opened.filter((e): e is VaultEntry => e !== undefined).sort((a, b) => b.created - a.created);
   }
 }
