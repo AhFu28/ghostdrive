@@ -143,8 +143,10 @@ export class GasWatch {
     const value = this.o.topUpWei ?? 500_000_000_000_000n;
     try {
       const hash = await this.o.funder.sendTransaction({ to: this.o.wallet, value, account: this.o.funder.account, chain: this.o.funder.chain });
-      await this.o.publicClient.waitForTransactionReceipt({ hash });
+      // The top-up is broadcast once sendTransaction returns its hash: count it against the hourly
+      // limit now, or an unreadable receipt would let the next check send another.
       this.lastTopUp = this.now();
+      await this.o.publicClient.waitForTransactionReceipt({ hash });
       this.o.log?.(`provider: topped up ${this.o.wallet} with ${value} wei from the funding wallet`);
     } catch (err) {
       this.o.log?.(`provider: top-up failed (${err instanceof Error ? err.message : String(err)})`);
