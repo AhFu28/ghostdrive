@@ -103,6 +103,37 @@ function isTextual(mime: string, bytes: Uint8Array): boolean {
   return !head.includes(0);
 }
 
+/**
+ * Reads at most `cap + 1` bytes of a response body, then cancels the stream. The extra byte is
+ * the truncation sentinel: `truncated` means the body held more than `cap` bytes, without
+ * buffering (or downloading) the rest of a file the reply could never hold anyway.
+ */
+export async function readCappedBody(res: Response, cap: number): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  const reader = res.body?.getReader();
+  if (!reader) return { bytes: new Uint8Array(), truncated: false };
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.length;
+    if (total > cap) {
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+  }
+  const bytes = new Uint8Array(Math.min(total, cap + 1));
+  let at = 0;
+  for (const chunk of chunks) {
+    const take = Math.min(chunk.length, bytes.length - at);
+    bytes.set(chunk.subarray(0, take), at);
+    at += take;
+    if (at >= bytes.length) break;
+  }
+  return { bytes, truncated: total > cap };
+}
+
 export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer {
   const server = new McpServer({ name: 'ghostdrive', version: opts.version ?? '0.1.0' });
   // remote: a capability goes out as `h:<hmac>` and comes back in as itself; local agents see capabilities as before
@@ -184,14 +215,33 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
   }, ({ cap, maxChars }) => guard(async () => {
     const res = await api.call('POST', '/v1/cat', { cap: inp(cap) });
     const mime = res.headers.get('content-type') ?? 'application/octet-stream';
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (isTextual(mime, bytes)) {
-      const full = new TextDecoder().decode(bytes);
-      const limit = maxChars ?? MAX_READ_CHARS;
-      return text(full.length > limit ? `${full.slice(0, limit)}\n\n[truncated: ${full.length} characters in all]` : full);
-    }
-    if (bytes.length > MAX_BINARY_BYTES) return text({ mime, size: bytes.length, note: 'binary file larger than 256 KB; use `ghostdrive get <cap>` on the node to fetch it' });
-    return text({ mime, size: bytes.length, base64: Buffer.from(bytes).toString('base64') });
+    const limit = maxChars ?? MAX_READ_CHARS;
+      // Cap the download at what the reply can hold: limit characters need at most 4 bytes each,
+      // and binary replies cap at MAX_BINARY_BYTES. Before, the whole file was buffered and
+      // decoded first and the caps applied after, so a 1 GB file cost 1 GB of RSS here.
+      const cap = Math.max(MAX_BINARY_BYTES, limit * 4);
+      const { bytes, truncated } = await readCappedBody(res, cap);
+      const contentLength = Number(res.headers.get('content-length'));
+      const total = Number.isFinite(contentLength) && contentLength > 0 ? contentLength : undefined;
+      if (isTextual(mime, bytes)) {
+        const full = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, cap)));
+        if (full.length > limit) {
+          const note = truncated
+            ? `[truncated: showing first ${limit} characters${total ? ` of ${total} bytes` : ''}]`
+            : `[truncated: ${full.length} characters in all]`;
+          return text(`${full.slice(0, limit)}
+
+${note}`);
+        }
+        return text(truncated ? `${full}
+
+[truncated${total ? `: ${total} bytes in all` : ''}]` : full);
+      }
+      if (truncated || bytes.length > MAX_BINARY_BYTES) {
+        const size = total ?? (truncated ? undefined : bytes.length);
+        return text({ mime, ...(size !== undefined ? { size } : {}), note: 'binary file larger than 256 KB; use `ghostdrive get <cap>` on the node to fetch it' });
+      }
+      return text({ mime, size: bytes.length, base64: Buffer.from(bytes).toString('base64') });
   }));
 
   server.registerTool('ghostdrive_list', {
