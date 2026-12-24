@@ -49,7 +49,7 @@ describe('migrateBlocks', () => {
     const to = await OpfsBlockstore.open(new MemDir());
     await to.put(c.cid, c.b);
     const report = await migrateBlocks(from, to);
-    expect(report).toEqual({ copied: 1, present: 1, corrupt: [bad.cid] });
+    expect(report).toEqual({ copied: 1, present: 1, corrupt: [bad.cid], failed: [] });
     expect(await to.get(a.cid)).toEqual(a.b);
     expect(await to.has(bad.cid)).toBe(false);
     expect(from.size).toBe(3);
@@ -63,5 +63,31 @@ describe('migrateBlocks', () => {
     const store = new DeferredBlockstore(opfs.then((o) => new TieredBlockstore([o, old])));
     expect(await store.get(a.cid)).toEqual(a.b); // served from the fallback, copied up on read
     expect(await (await opfs).has(a.cid)).toBe(true);
+  });
+
+  it('reports a per-block failure and still migrates the blocks behind it', async () => {
+    const from = new MemoryBlockstore();
+    const first = await block(11); const middle = await block(12); const third = await block(13);
+    await from.put(first.cid, first.b);
+    await from.put(middle.cid, middle.b);
+    await from.put(third.cid, third.b);
+    const dest = new MemoryBlockstore();
+    const quota = {
+      get: (cid: string) => dest.get(cid),
+      put: async (cid: string, bytes: Uint8Array) => {
+        if (cid === middle.cid) throw new Error('QuotaExceededError');
+        await dest.put(cid, bytes);
+      },
+      has: (cid: string) => dest.has(cid),
+      delete: (cid: string) => dest.delete(cid),
+      keys: () => dest.keys(),
+    };
+    const report = await migrateBlocks(from, quota);
+    expect(report).toEqual({ copied: 2, present: 0, corrupt: [], failed: [middle.cid] });
+    expect(await dest.get(third.cid)).toEqual(third.b);
+    // A retry against a healthy destination copies exactly the failed block.
+    const retry = await migrateBlocks(from, dest);
+    expect(retry).toEqual({ copied: 1, present: 2, corrupt: [], failed: [] });
+    expect(await dest.get(middle.cid)).toEqual(middle.b);
   });
 });
