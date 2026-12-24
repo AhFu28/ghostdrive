@@ -101,6 +101,7 @@ export async function restakeTo(
   const allowance = await pub.readContract({ address: token, abi: ERC20, functionName: 'allowance', args: [me, registry] });
   if (allowance < plan.topUp) await pub.waitForTransactionReceipt({ hash: await w.writeContract({ address: token, abi: ERC20, functionName: 'approve', args: [registry, plan.topUp], account: w.account, chain: w.chain }) });
   await pub.waitForTransactionReceipt({ hash: await w.writeContract({ address: registry, abi: REGISTRY, functionName: 'addStake', args: [plan.topUp], account: w.account, chain: w.chain }) });  });
+  });
   return { state: 'listed', stake: p.stake + plan.topUp, minStake, sent: plan.topUp };
 }
 
