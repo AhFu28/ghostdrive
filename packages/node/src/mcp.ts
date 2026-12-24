@@ -103,6 +103,45 @@ function isTextual(mime: string, bytes: Uint8Array): boolean {
   return !head.includes(0);
 }
 
+/**
+ * Decodes base64 for ghostdrive_add, refusing anything that is not really
+ * base64 instead of letting Buffer.from silently drop invalid characters
+ * and store different bytes than the caller sent. Accepts every form
+ * Buffer.from decodes correctly: standard, line-wrapped (whitespace
+ * anywhere), unpadded, and base64url (padded or unpadded). Rejects invalid
+ * characters, mixed standard/url-safe alphabets, malformed padding, a core
+ * length of 1 mod 4, and non-canonical trailing bits (round-trip check).
+ * Empty input keeps the existing behavior and decodes to zero bytes.
+ */
+export function decodeBase64(input: string): Uint8Array {
+  const compact = [...input].filter((ch) => ch.trim() !== '').join('');
+  if (compact === '') return new Uint8Array(0);
+  const fail = (): never => {
+    throw new Error('invalid base64: expected standard, line-wrapped, unpadded, or base64url data');
+  };
+  let padding = 0;
+  while (padding < compact.length && compact[compact.length - 1 - padding] === '=') padding++;
+  const core = compact.slice(0, compact.length - padding);
+  if (core === '' || padding > 2) fail();
+  if (padding > 0 && compact.length % 4 !== 0) fail();
+  if (core.length % 4 === 1) fail();
+  if (padding === 1 && core.length % 4 !== 3) fail();
+  if (padding === 2 && core.length % 4 !== 2) fail();
+  let standard = false;
+  let urlSafe = false;
+  for (const ch of core) {
+    if (ch === '+' || ch === '/') standard = true;
+    else if (ch === '-' || ch === '_') urlSafe = true;
+    else if (!'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.includes(ch)) fail();
+  }
+  if (standard && urlSafe) fail();
+  const normalizedCore = core.split('-').join('+').split('_').join('/');
+  const normalized = normalizedCore + '='.repeat((4 - (normalizedCore.length % 4)) % 4);
+  const bytes = Buffer.from(normalized, 'base64');
+  if (bytes.toString('base64') !== normalized) fail();
+  return new Uint8Array(bytes);
+}
+
 export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer {
   const server = new McpServer({ name: 'ghostdrive', version: opts.version ?? '0.1.0' });
   // remote: a capability goes out as `h:<hmac>` and comes back in as itself; local agents see capabilities as before
@@ -162,7 +201,7 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
     },
   }, ({ name, mime, text: body, base64 }) => guard(async () => {
     if (body === undefined && base64 === undefined) return fail('give "text" or "base64"');
-    const bytes = body !== undefined ? new TextEncoder().encode(body) : new Uint8Array(Buffer.from(base64 ?? '', 'base64'));
+    const bytes = body !== undefined ? new TextEncoder().encode(body) : decodeBase64(base64 ?? '');
     const type = mime ?? (body !== undefined ? 'text/plain' : 'application/octet-stream');
     // a file with this name is newer-version-wins in the vault and on disk (client sync), and no card was shown for this
     // write: it never takes the name of a file that is already there, it gets a marked name next to it
