@@ -127,6 +127,8 @@ export class ProviderService {
   private readonly rebuilders = new Map<bigint, ErasureBlockstore>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  /** Tokens whose last withdraw failed; retried at the start of every tick until the escrow owes nothing. */
+  private readonly pendingWithdraw = new Set<Address>();
   /** Deals being fetched for the first time (prepare): their downloads are not repairs. */
   private readonly fetching = new Set<bigint>();
 
@@ -187,6 +189,7 @@ export class ProviderService {
     if (this.running) return;
     this.running = true;
     try {
+      await this.retryWithdraws();
       for (const deal of [...this.deals]) {
         try {
           await this.serveDeal(deal);
@@ -325,8 +328,34 @@ export class ProviderService {
     if (proved) await this.withdraw(token);
   }
 
-  /** Withdraws everything the escrow owes this provider in `token`; returns the amount (0 when nothing is owed). */
+  /** Retries tokens whose withdraw failed. Called only from tick, inside its running guard, so a retry cannot interleave with deal serving or another tick. A token leaves the pending set once a withdraw succeeds or the escrow owes nothing; a failed retry stays pending for the next tick. */
+  private async retryWithdraws(): Promise<void> {
+    for (const token of [...this.pendingWithdraw]) {
+      try {
+        await this.withdraw(token);
+      } catch (err) {
+        this.emit({
+          kind: 'error',
+          dealId: 0n,
+          detail: `withdraw retry for ${token} failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+  }
+
+  /** Withdraws everything the escrow owes this provider in `token`; returns the amount (0 when nothing is owed). A failure is remembered and retried on later ticks (see retryWithdraws); the error still propagates to the caller. */
   async withdraw(token: `0x${string}`): Promise<bigint> {
+    try {
+      const amount = await this.collect(token);
+      this.pendingWithdraw.delete(token);
+      return amount;
+    } catch (err) {
+      this.pendingWithdraw.add(token);
+      throw err;
+    }
+  }
+
+  private async collect(token: `0x${string}`): Promise<bigint> {
     const { publicClient, walletClient, escrow } = this.opts;
     const owed = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'owed', args: [token, walletClient.account.address] });
     if (owed === 0n) return 0n;
