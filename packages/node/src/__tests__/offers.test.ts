@@ -97,3 +97,87 @@ describe('DealIntake: token and size bounds', () => {
     expect((await make(base(ESCROW, 4n, 300n, 8), 2n).consider(offer)).reason).not.toMatch(/epoch length/);
   });
 });
+
+
+describe('DealIntake: deal status re-checked before the stake approve', () => {
+  const provider = '0x00000000000000000000000000000000000000aa';
+  const cid = 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy';
+  const layout = { v: 1, k: 1, m: 0, stripes: [{ data: [cid], sizes: [10], parity: [] }] };
+  const offer = JSON.stringify({ v: 1, escrow: ESCROW, dealId: '7', shard: { layout, index: 0 } });
+
+  // prepare() is where the slow download happens: duringPrepare flips the chain state mid-download,
+  // the way an owner cancelling (or an RPC dying) would while the blocks are on their way.
+  const harness = (duringPrepare: (state: { status: number; readFails: boolean }) => void) => {
+    const state = { status: 0, readFails: false };
+    const writes: string[] = [];
+    const deleted: string[] = [];
+    const deal = () =>
+      [ESCROW, provider, ESCROW, `0x${'11'.repeat(32)}`, 10n, 4n, 10n, 0n, 10n ** 24n, 5n, 0n, 0n, 0, state.status, 8] as const;
+    const intake = new DealIntake({
+      node: {} as never,
+      service: {
+        dealIds: [],
+        local: {
+          has: async () => false,
+          delete: async (c: string) => {
+            deleted.push(c);
+          },
+        },
+        prepare: async () => {
+          duringPrepare(state);
+          return { root: '11'.repeat(32), segmentCount: 10, bytes: 10 };
+        },
+        addDeal: async () => {},
+      } as never,
+      publicClient: {
+        readContract: async ({ functionName }: { functionName: string }) => {
+          if (functionName === 'BLOCK_SECONDS') return 0n;
+          if (state.readFails) throw new Error('rpc down');
+          return deal();
+        },
+        getTransactionCount: async () => 0,
+        waitForTransactionReceipt: async () => ({ status: 'success' }),
+      } as never,
+      walletClient: {
+        account: { address: provider },
+        writeContract: async ({ functionName }: { functionName: string }) => {
+          writes.push(functionName);
+          return `0x${'22'.repeat(32)}`;
+        },
+      } as never,
+      escrow: ESCROW,
+      minPricePerGiBEpoch: 50n,
+      acceptedTokens: [ESCROW],
+    });
+    return { intake, writes, deleted };
+  };
+
+  it('a deal cancelled while its blocks download is refused hard, with no approve or accept sent', async () => {
+    const { intake, writes, deleted } = harness((state) => {
+      state.status = 2; // no longer Open by the time the download finishes
+    });
+    expect(await intake.consider(offer)).toEqual({ accepted: false, reason: 'deal is not open' });
+    expect(writes).toEqual([]);
+    expect(deleted).toEqual([cid]);
+  });
+
+  it('a failed re-read refuses temporarily for a retry, still with nothing sent', async () => {
+    const { intake, writes, deleted } = harness((state) => {
+      state.readFails = true;
+    });
+    expect(await intake.consider(offer)).toMatchObject({
+      accepted: false,
+      reason: 'could not re-read the deal before accepting',
+      code: 'accept',
+    });
+    expect(writes).toEqual([]);
+    expect(deleted).toEqual([cid]);
+  });
+
+  it('a deal still Open after the download is approved and accepted as before', async () => {
+    const { intake, writes, deleted } = harness(() => {});
+    expect(await intake.consider(offer)).toMatchObject({ accepted: true });
+    expect(writes).toEqual(['approve', 'acceptDeal']);
+    expect(deleted).toEqual([]);
+  });
+});
