@@ -48,7 +48,7 @@ export async function readProbeState(repoPath: string): Promise<ProbeState> {
   } catch { return { v: 1, shards: {}, tallies: {}, seen: {}, reports: [] }; }
 }
 
-async function writeProbeState(repoPath: string, s: ProbeState): Promise<void> {
+export async function writeProbeState(repoPath: string, s: ProbeState): Promise<void> {
   const tmp = `${probesFile(repoPath)}.tmp`;
   await writeFile(tmp, `${JSON.stringify(s)}\n`, { mode: 0o600 });
   await rename(tmp, probesFile(repoPath));
@@ -85,11 +85,30 @@ export interface ProberOptions {
   readonly budget?: ProbeBudget;
 }
 
+/**
+ * Serializes probe-state saves. The prober's three loops (probe, publish, collect) all save through
+ * the one fixed `probes.json.tmp`, so two saves in flight together could clobber each other:
+ * rename ENOENT, mixed JSON that readProbeState swallows back to empty state, or an older
+ * snapshot landing last. Queued saves run one at a time; each write reads the latest state when
+ * its turn comes, and one failure rejects to its own caller without poisoning the chain.
+ */
+export function serializeProbeSaves(write: () => Promise<void>): () => Promise<void> {
+  let chain: Promise<void> = Promise.resolve();
+  return () => {
+    const run = chain.then(write);
+    chain = run.catch(() => undefined);
+    return run;
+  };
+}
+
 export class RetrievalProber {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private loops: ReturnType<typeof setInterval>[] = [];
   private state: ProbeState | null = null;
   private readonly budget: ProbeBudget;
+  private readonly saveQueued = serializeProbeSaves(async () => {
+    if (this.state) await writeProbeState(this.o.repoPath, this.state);
+  });
   readonly stats = { probes: 0, passed: 0, failed: 0, skipped: 0, repairs: 0, published: 0, collected: 0 };
 
   constructor(private readonly o: ProberOptions) {
@@ -104,7 +123,9 @@ export class RetrievalProber {
     return this.state;
   }
 
-  private async save(): Promise<void> { if (this.state) await writeProbeState(this.o.repoPath, this.state); }
+  private async save(): Promise<void> {
+    return this.saveQueued();
+  }
 
   start(): void {
     if (this.timer) return;
