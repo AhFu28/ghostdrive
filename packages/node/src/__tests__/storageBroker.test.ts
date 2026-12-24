@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -129,6 +129,34 @@ describe('storage broker', () => {
     const again = await start(dir, cold);
     expect(await again.usage(me)).toMatchObject({ usedBytes: 4000, blocks: 2, coldBytes: 4000 });
     expect((await again.get(mine[0]!.cid)).status).toBe(200);
+    await again.b.stop();
+  });
+
+  it('a drop whose ledger append fails keeps the sole-holder hot block, and a restart still charges for it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'broker-'));
+    dirs.push(dir);
+    const cold = memoryCold();
+    const me = await Identity.fromSeed(new Uint8Array(32).fill(31));
+    const s = await start(dir, cold);
+    const [x] = await blocks(11, 1, 1000);
+    expect((await s.put(me, [x!])).status).toBe(200); // hot only: never packed to cold
+    expect((await s.get(x!.cid)).status).toBe(200);
+    const ledger = join(dir, 'ledger.jsonl');
+    const saved = await readFile(ledger, 'utf8');
+    await rm(ledger);
+    await mkdir(ledger); // appends to the ledger now fail
+    const failed = await s.drop(me, [x!.cid]);
+    expect(failed.status).not.toBe(200);
+    expect((await s.get(x!.cid)).status).toBe(200); // the bytes were not deleted before the durable record
+    await rm(ledger, { recursive: true });
+    await writeFile(ledger, saved);
+    await s.b.stop();
+    const again = await start(dir, cold);
+    expect(await again.usage(me)).toMatchObject({ usedBytes: 1000, blocks: 1 });
+    expect((await again.get(x!.cid)).status).toBe(200);
+    expect((await again.drop(me, [x!.cid])).status).toBe(200); // control: a new drop succeeds
+    expect(await again.usage(me)).toMatchObject({ usedBytes: 0, blocks: 0 });
+    expect((await again.get(x!.cid)).status).toBe(404);
     await again.b.stop();
   });
 
