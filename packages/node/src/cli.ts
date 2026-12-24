@@ -27,7 +27,7 @@ import { KeyRing, PUBLIC_RELAYS, aliasError, localNodeTarget, nodeBindHost, norm
 import { BackupMirror } from './backup.js';
 import { RendezvousClient, decodeBlob } from '@ghostdrive/swarm';
 import { loadProductEntry } from './entryLoader.js';
-import { apiOptionsFor, applyCliPoints, cliPoint, memoryExtraSourcesOf, memoryGroupsOf, runDaemonHooks, type CliContext, type DaemonStop } from './extensions.js';
+import { apiOptionsFor, applyCliPoints, cliPoint, memoryExtraSourcesOf, memoryGroupsOf, runDaemonHooks, runDaemonStops, shutdownOnce, type CliContext, type DaemonStop } from './extensions.js';
 import type { ErasureLayout } from '@ghostdrive/protocol';
 import { AiUpstream } from './ai.js';
 
@@ -428,22 +428,29 @@ program.command('daemon').description('run the node')
       }
     }
     const lateStops = await runDaemonHooks('late-services', { repo, node, print });
-    const shutdown = async () => {
-      server.close();
-      for (const stop of peerEventStops) await stop();
-      await pulse?.stop();
-      for (const stop of serviceStops) await stop();
-      await faucet?.stop(); await storage?.stop();
-      for (const stop of lateStops) await stop();
-      for (const stop of stops) await stop();
-      await node.stop(); process.exit(0);
-    };
-    process.on('SIGINT', () => void shutdown());
-    process.on('SIGTERM', () => void shutdown());
+    let parentWatch: ReturnType<typeof setInterval> | undefined;
+  const shutdown = shutdownOnce(async () => {
+    if (parentWatch) clearInterval(parentWatch);
+    await runDaemonStops([
+      { name: 'api server', stop: () => { server.close(); } },
+      ...peerEventStops.map((stop) => ({ name: 'peer-events hook', stop })),
+      { name: 'pulse', stop: async () => { await pulse?.stop(); } },
+      ...serviceStops.map((stop) => ({ name: 'services hook', stop })),
+      { name: 'faucet', stop: async () => { await faucet?.stop(); } },
+      { name: 'storage broker', stop: async () => { await storage?.stop(); } },
+      ...lateStops.map((stop) => ({ name: 'late-services hook', stop })),
+      ...stops.map((stop) => ({ name: 'backup hook', stop })),
+      { name: 'node', stop: () => node.stop() },
+    ], print);
+    process.exit(0);
+  }, (code) => process.exit(code));
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
     if (opts.exitWithParent) {
       // When the parent dies the node is re-parented (to launchd or init); stop instead of running on as an orphan.
       const parent = process.ppid;
-      setInterval(() => { if (process.ppid !== parent) void shutdown(); }, 2000).unref();
+      parentWatch = setInterval(() => { if (process.ppid !== parent) shutdown(); }, 2000);
+    parentWatch.unref();
     }
   });
 
