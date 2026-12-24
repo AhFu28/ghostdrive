@@ -157,19 +157,42 @@ export class SubnetLimiter {
     this.limitPrivate = opts.limitPrivate ?? false;
   }
 
+  // Each live connection's subnet, parsed once: deny() runs on every inbound attempt as the
+  // first gater, and reparsing every connection's remoteAddr (toString + regex + IPv6
+  // expansion) made that anti-flood check cost O(connections) parses per attempt — at a public
+  // relay's 2600 connections, ~2600 parses before the per-IP limiter even runs (arithmetic
+  // estimate, not a benchmark). remoteAddr is readonly for a connection's life, and the
+  // WeakMap entry dies with the connection object.
+  private readonly subnetCache = new WeakMap<object, string | null>();
+
   attach(node: Pick<Libp2p, 'getConnections'>): void { this.node = node; }
 
-  /** True when a new connection from `remote` must be refused. */
+  private subnetOfConnection(c: { remoteAddr: Multiaddr }): string | null {
+    let subnet = this.subnetCache.get(c);
+    if (subnet === undefined) {
+      subnet = subnetOf(c.remoteAddr);
+      this.subnetCache.set(c, subnet);
+    }
+    return subnet;
+  }
+
+/** True when a new connection from `remote` must be refused. */
   deny(remote: Multiaddr | string): boolean {
     if (!this.node) return false;
     if (!this.limitPrivate && isPrivateAddress(remote)) return false;
     const subnet = subnetOf(remote);
     if (!subnet) return false;
+    if (this.maxPerSubnet <= 0) { this.refused += 1; return true; }
     let open = 0;
-    for (const c of this.node.getConnections()) if (subnetOf(c.remoteAddr) === subnet) open += 1;
-    if (open < this.maxPerSubnet) return false;
-    this.refused += 1;
-    return true;
+    for (const c of this.node.getConnections()) {
+      // Stop counting at the cap: the decision cannot change past it, and the connections
+      // behind it should not be touched on a refusal.
+      if (this.subnetOfConnection(c) === subnet && ++open >= this.maxPerSubnet) {
+        this.refused += 1;
+        return true;
+      }
+    }
+    return false;
   }
 
   gater(): Partial<ConnectionGater> {
