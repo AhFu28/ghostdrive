@@ -539,21 +539,21 @@ export class ShardKeeper {
     const { publicClient, escrow } = this.opts;
     for (const c of [...this.pendingCancels]) {
       const dealId = BigInt(c.dealId);
-      const done = () => {
+      const done = async (): Promise<void> => {
         const i = this.pendingCancels.indexOf(c);
         if (i >= 0) this.pendingCancels.splice(i, 1);
-        this.saveMemory();
+        await this.saveMemory();
       };
       try {
         let d: Awaited<ReturnType<typeof this.readDeal>>;
         try { d = await this.readDeal(dealId); } catch { continue; } // read again next pass: no decision on a failed read
         const status = d[13];
         // a deal id past the escrow's count reads as zeros: nothing to cancel
-        if (/^0x0{40}$/i.test(d[1])) { done(); continue; }
+        if (/^0x0{40}$/i.test(d[1])) { await done(); continue; }
         // only a deal this node opened (its main wallet, the deal wallet named, the vault) is ever acted on
         if (!c.vault && !this.ownDeal(d[0], c.wallet)) {
           this.emit({ kind: 'error', index: c.index, dealId, detail: `pending cancel dropped: deal ${dealId} is owned by ${d[0]}, not this node` });
-          done();
+          await done();
           continue;
         }
         if (status === STATUS.Open) {
@@ -570,12 +570,12 @@ export class ShardKeeper {
           }
           if (c.wallet !== undefined) await this.opts.dealWallets?.release(c.wallet, dealId);
           this.emit({ kind: 'settled', index: c.index, dealId, detail: 'refused deal cancelled on a later pass' });
-          done();
+          await done();
         } else if (status === STATUS.Active) {
           const set = this.opts.sets.find((x) => x.id === c.setId);
           const shard = set?.deals.find((x) => x.index === c.index);
           // adopted already (a crash between the write and dropping this entry): nothing more to do
-          if (shard && shard.dealId === dealId) { done(); continue; }
+          if (shard && shard.dealId === dealId) { await done(); continue; }
           let vacant = !!shard && shard.dealId === null;
           let retire = false;
           let previousFailed = false;
@@ -618,7 +618,7 @@ export class ShardKeeper {
             this.extraDeals.push(c);
             this.emit({ kind: 'error', index: c.index, dealId, detail: `a refused deal turned Active while its shard has a live deal: kept to its end as an extra deal${c.wallet !== undefined ? ` (deal wallet ${c.wallet} stays bound to it)` : ''}` });
           }
-          done();
+          await done();
         } else {
           // Open → Active → Failed between two passes: its provider is slashed before the entry goes
           if (status === STATUS.Failed) {
@@ -626,7 +626,7 @@ export class ShardKeeper {
             await this.slash(d[1], dealId, c.index, w);
           }
           if (c.wallet !== undefined) await this.opts.dealWallets?.release(c.wallet, dealId);
-          done();
+          await done();
         }
       } catch (err) {
         this.emit({ kind: 'error', index: c.index, dealId, detail: `pending cancel: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` });
@@ -687,7 +687,7 @@ export class ShardKeeper {
       let d: Awaited<ReturnType<typeof this.readDeal>>;
       try { d = await this.readDeal(dealId); } catch { continue; }
       const [owner, provider, , , , epochs, , , , , settled, , , status] = d;
-      if (!e.vault && !this.ownDeal(owner, e.wallet)) { this.extraDeals.splice(this.extraDeals.indexOf(e), 1); this.saveMemory(); continue; }
+      if (!e.vault && !this.ownDeal(owner, e.wallet)) { this.extraDeals.splice(this.extraDeals.indexOf(e), 1); await this.saveMemory(); continue; }
       if (status === STATUS.Active && settled < epochs) {
         const [byTime, , closesAt] = await publicClient.readContract({ address: escrow, abi: ESCROW_ABI, functionName: 'windowOf', args: [dealId, settled] });
         const now = byTime ? (await publicClient.getBlock({ blockTag: 'latest' })).timestamp : await publicClient.getBlockNumber();
@@ -698,7 +698,7 @@ export class ShardKeeper {
       if (status === STATUS.Failed) await this.slash(provider, dealId, e.index, w);
       if (e.wallet !== undefined) await this.opts.dealWallets?.release(e.wallet, dealId);
       this.extraDeals.splice(this.extraDeals.indexOf(e), 1);
-      this.saveMemory();
+        await this.saveMemory();
       } catch (err) {
         // one deal's failure never stops the others
         this.emit({ kind: 'error', index: e.index, dealId, detail: `extra deal: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}` });
@@ -819,7 +819,7 @@ export class ShardKeeper {
       if (shard.dealId !== dealId) {
         this.retiring.delete(shard);
         this.extraDeals.push({ dealId: String(dealId), setId: set.id ?? '', index: shard.index, provider: old.provider, ...(old.wallet !== undefined ? { wallet: old.wallet } : {}), ...(old.vault ? { vault: true } : {}) });
-        this.saveMemory();
+        await this.saveMemory();
       }
       return;
     }
@@ -1187,6 +1187,7 @@ export class ShardKeeper {
                 if (dealWallet !== undefined) await this.opts.dealWallets?.bind?.(dealWallet, newId);
                 dealWallet = undefined; // not freed on the way out
                 this.noteRefusal(candidate.address);
+            await this.saveMemory(); // the pending-cancel record guards escrowed funds: durable before the pass moves on
                 await dropReplica();
                 this.emit({ kind: 'error', index: shard.index, dealId: newId, detail: `cancel of the refused deal failed; tried again next pass (${err instanceof Error ? err.message.split('\n')[0] : String(err)})` });
                 return;
