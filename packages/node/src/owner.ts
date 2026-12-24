@@ -226,13 +226,19 @@ async function takeOverStale(lock: string): Promise<boolean> {
  * then delete), and the holder deletes the lock at the end only if it still holds its own token. Every
  * read-modify-write of owner.json runs inside it (mutateOwnerConfig) and reads after taking it. Not re-entrant.
  */
-export async function withOwnerLock<T>(repoPath: string, fn: () => Promise<T>): Promise<T> {
-  const before = held.get(repoPath) ?? Promise.resolve();
+export function withOwnerLock<T>(repoPath: string, fn: () => Promise<T>): Promise<T> {
+  return withRepoFileLock(repoPath, 'owner.lock', 'owner.json', fn);
+}
+
+/** The same lock for another repo file (provider.json): its own lock file and queue. */
+export async function withRepoFileLock<T>(repoPath: string, lockName: string, label: string, fn: () => Promise<T>): Promise<T> {
+  const heldKey = repoPath + '/' + lockName;
+  const before = held.get(heldKey) ?? Promise.resolve();
   let release!: () => void;
   const mine = new Promise<void>((r) => { release = r; });
-  held.set(repoPath, before.then(() => mine));
+  held.set(heldKey, before.then(() => mine));
   await before;
-  const lock = join(repoPath, 'owner.lock');
+  const lock = join(repoPath, lockName);
   const token = `${process.pid} ${randomBytes(8).toString('hex')}`;
   const ours = async (): Promise<boolean> => (await readFile(lock, 'utf8').catch(() => '')).trim() === token;
   let renew: NodeJS.Timeout | null = null;
