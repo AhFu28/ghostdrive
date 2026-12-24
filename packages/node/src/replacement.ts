@@ -631,7 +631,7 @@ export class ShardKeeper {
           }
           if (set && shard && (vacant || retire)) {
             let listing: ProviderListing | undefined;
-            try { listing = (await readListings(publicClient, this.opts.registry)).find((l) => l.address.toLowerCase() === c.provider.toLowerCase()); } catch { continue; }
+            try { listing = (await this.marketListings()).find((l) => l.address.toLowerCase() === c.provider.toLowerCase()); } catch { continue; }
             if (!listing) continue; // unlisted for now: decided on a later pass
             const previous = shard.dealId;
             if (previous !== null && previousFailed) {
@@ -988,7 +988,7 @@ export class ShardKeeper {
     const cap = maxPerCohort(set.layout);
     const sources = this.opts.cohorts;
     const fullCohort = (p: ProviderListing) => others.filter((o) => cohortOf(o, sources) === cohortOf(p, sources)).length >= cap;
-    const [listings, rep] = await Promise.all([readListings(publicClient, registry), readReputation(publicClient, escrow)]);
+    const [listings, rep] = await Promise.all([this.marketListings(), this.marketReputation()]);
     const lost = shard.provider?.address.toLowerCase();
     const cooldown = this.refusalCooldown();
     const now = Date.now();
