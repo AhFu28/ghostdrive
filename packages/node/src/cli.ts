@@ -25,7 +25,7 @@ import { GhostNode } from './host.js';
 import { createApiServer } from './api.js';
 import { KeyRing, PUBLIC_RELAYS, aliasError, localNodeTarget, nodeBindHost, normalizeAlias, proveLoopbackNode, sealMessage } from '@ghostdrive/protocol';
 import { BackupMirror } from './backup.js';
-import { RendezvousClient, decodeBlob } from '@ghostdrive/swarm';
+import { RendezvousClient, collectRendezvous, publishRendezvous } from '@ghostdrive/swarm';
 import { loadProductEntry } from './entryLoader.js';
 import { apiOptionsFor, applyCliPoints, cliPoint, memoryExtraSourcesOf, memoryGroupsOf, runDaemonHooks, type CliContext, type DaemonStop } from './extensions.js';
 import type { ErasureLayout } from '@ghostdrive/protocol';
@@ -1367,22 +1367,8 @@ async function startProber(
     conditions: () => ({ onBattery }),
     onRepair: (setId, index) => onRepair(setId, index),
     rendezvous: {
-      publish: async (key, blob) => {
-        let filed = 0;
-        for (const server of client.candidates().slice(0, 6)) {
-          if (filed >= 2) break;
-          await client.ask(server, key, { blob, addrs: [] }, 8000);
-          if (client.servers.has(server.toString())) filed++;
-        }
-        return filed;
-      },
-      collect: async (key) => {
-        for (const server of client.candidates().slice(0, 4)) {
-          const entries = await client.ask(server, key, null, 8000);
-          if (client.servers.has(server.toString())) return entries.map((e) => decodeBlob(e.blob));
-        }
-        return [];
-      },
+      publish: (key, blob) => publishRendezvous(client, key, blob),
+      collect: (key) => collectRendezvous(client, key),
     },
     log: (line) => print(line),
   });
