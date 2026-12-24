@@ -92,4 +92,26 @@ describe('memory on the node', () => {
     const off = await fetch(`${apiUrl}/v1/search`, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: 'x' }) });
     expect(off.status).toBe(503);
   }, 30_000);
+
+  it('indexes a large text file from its prefix without reading the whole file', async () => {
+    const keys = await KeyRing.fromRootMaterial(new Uint8Array(32).fill(5));
+    const blocks = new MemoryBlockstore();
+    const docs = new DocStore({ automerge: Automerge, blocks, keys, heads: new MemorySnapshotStore() });
+    // ~9MB of text, about 35 chunks: only the first 12000 chars are indexed.
+    const text = 'zebraquill marker at the start. ' + 'filler words to bulk the file out. '.repeat(260_000);
+    const put = await node.drive.putFile(new TextEncoder().encode(text), { name: 'big.txt', mime: 'text/plain' });
+    const bigFiles: VaultEntry[] = [{ cid: put.cap.cid, capString: put.capString, name: 'big.txt', mime: 'text/plain', size: text.length, chunks: put.chunks, createdAt: Date.now(), updatedAt: Date.now() }];
+    let gets = 0;
+    const reader = { get: async (cid: string) => { gets += 1; return node.reader.get(cid); } };
+    const memory = new NodeMemory({ keys, docs, reader: reader as never, listFiles: async () => bigFiles, store: new MemorySnapshotStore(), embedder: fake, log: () => {} });
+    await memory.start();
+    await wait(150);
+    await memory.reindex();
+    const hits = await memory.search('zebraquill marker', 3, 0.1);
+    expect(hits.some((h) => h.ref === 'file:big.txt')).toBe(true);
+    // Manifest + chunk list + first chunk. On main fileText reads the whole
+    // file first, so this is dozens of chunk gets before the slice.
+    expect(gets).toBeLessThanOrEqual(4);
+    (memory as { stop?: () => void }).stop?.();
+  }, 30_000);
 });
