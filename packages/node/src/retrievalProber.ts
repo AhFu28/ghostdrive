@@ -89,6 +89,7 @@ export class RetrievalProber {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private loops: ReturnType<typeof setInterval>[] = [];
   private state: ProbeState | null = null;
+  private collecting = false;
   private readonly budget: ProbeBudget;
   readonly stats = { probes: 0, passed: 0, failed: 0, skipped: 0, repairs: 0, published: 0, collected: 0 };
 
@@ -209,24 +210,42 @@ export class RetrievalProber {
 
   /** Reads other owners' reports for today and yesterday from the relays. */
   async collect(): Promise<number> {
-    if (!this.o.rendezvous) return 0;
-    const day = probeDay(this.now());
-    const found: SignedProbeReport[] = [];
-    for (const d of [day, day - 1]) {
-      for (let shard = 0; shard < PROBE_SHARDS; shard++) {
-        const blobs = await this.o.rendezvous.collect(probeReportKey(d, shard)).catch(() => [] as Uint8Array[]);
-        for (const b of blobs) {
-          try {
-            const x = JSON.parse(new TextDecoder().decode(b)) as unknown;
-            if (await verifyProbeReport(x, this.now())) found.push(x as SignedProbeReport);
-          } catch { /* not a report */ }
+    // One round at a time: a slow collect (dead front servers are not remembered, so
+    // every key can pay the same timeout again) must not be overlapped by the next
+    // tick rereading the same 32 keys.
+    if (!this.o.rendezvous || this.collecting) return 0;
+    this.collecting = true;
+    try {
+      const day = probeDay(this.now());
+      // The 32 report keys (2 days x PROBE_SHARDS) are independent — a signer appears
+      // only in its own shard, and keep() dedupes by signer:day — so read eight at a
+      // time instead of paying each key's round trips (and dead-server timeouts)
+      // sequentially. keep/save still happen once, at the end.
+      const keys = [day, day - 1].flatMap((d) =>
+        Array.from({ length: PROBE_SHARDS }, (_, shard) => probeReportKey(d, shard)),
+      );
+      const found: SignedProbeReport[] = [];
+      let next = 0;
+      const worker = async (): Promise<void> => {
+        while (next < keys.length) {
+          const key = keys[next++];
+          const blobs = await this.o.rendezvous!.collect(key).catch(() => [] as Uint8Array[]);
+          for (const b of blobs) {
+            try {
+              const x = JSON.parse(new TextDecoder().decode(b)) as unknown;
+              if (await verifyProbeReport(x, this.now())) found.push(x as SignedProbeReport);
+            } catch {}
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(8, keys.length) }, () => worker()));
+      this.keep(found);
+      await this.save();
+      this.stats.collected += found.length;
+      return found.length;
+    } finally {
+      this.collecting = false;
     }
-    this.keep(found);
-    await this.save();
-    this.stats.collected += found.length;
-    return found.length;
   }
 
   private keep(reports: readonly SignedProbeReport[]): void {
