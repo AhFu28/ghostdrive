@@ -105,7 +105,6 @@ export interface DaemonHook extends Named {
 const daemonHooks: DaemonHook[] = [];
 export function registerDaemonHook(hook: DaemonHook): void { addOnce(daemonHooks, hook); }
 export function daemonHooksAt(at: DaemonPoint): readonly DaemonHook[] { return daemonHooks.filter((h) => h.at === at); }
-/** Runs the hooks of `at` in registration order; returns what they asked to be stopped, in the same order. */
 /** One named step of the daemon shutdown, run by `runDaemonStops` in list order. */
 export interface NamedDaemonStop { readonly name: string; readonly stop: DaemonStop }
 
@@ -141,6 +140,7 @@ export function shutdownOnce(run: () => Promise<void>, forceExit: (code: number)
   };
 }
 
+/** Runs the hooks of `at` in registration order; returns what they asked to be stopped, in the same order. */
 export async function runDaemonHooks(at: DaemonPoint, ctx: DaemonContext): Promise<DaemonStop[]> {
   const stops: DaemonStop[] = [];
   for (const h of daemonHooksAt(at)) {
