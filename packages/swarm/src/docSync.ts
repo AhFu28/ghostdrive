@@ -402,7 +402,7 @@ export class DocSync {
           this.rendezvous.ask(server, yesterday, null),
         ]));
         {
-          const entries = answers.flat();
+          const entries = answers.flatMap((a) => a ?? []);
           for (const e of entries) {
             if (seen.has(e.id) || !this.running) continue;
             seen.add(e.id);
