@@ -89,7 +89,7 @@ describe('retrieval prober', () => {
     const prober = new RetrievalProber({
       libp2p: owner.libp2p, identity: owner.identity, repoPath: await dir(), targets: () => [lying], rand: seeded(9), now: () => t,
       fetchManyFrom: (peer, cids, ms) => owner.exchange.fetchManyFrom(peer, cids, Math.min(ms ?? 1000, 1000)),
-      onRepair: (setId, index) => repairs.push([setId, index]),
+      onRepair: (setId, index) => { repairs.push([setId, index]); },
     });
     await prober.probeOnce(); t += 3_600_000;
     await prober.probeOnce();
@@ -98,6 +98,34 @@ describe('retrieval prober', () => {
     await prober.probeOnce();
     expect(prober.stats.failed).toBe(3);
     expect(repairs).toEqual([[target.setId, 0]]);
+  });
+
+  it('keeps a failing shard history until the keeper accepts the repair signal', async () => {
+    const empty = await node();
+    const owner = await node();
+    const { target } = await pinnedOn(await node());
+    const lying = { ...target, endpoint: empty.addresses.find((a) => a.includes('/tcp/'))! };
+    let t = Date.UTC(2026, 0, 5, 12);
+    const repo = await dir();
+    let accept = false;
+    const asks: [string, number][] = [];
+    const prober = new RetrievalProber({
+      libp2p: owner.libp2p, identity: owner.identity, repoPath: repo, targets: () => [lying], rand: seeded(3), now: () => t,
+      fetchManyFrom: (peer, cids, ms) => owner.exchange.fetchManyFrom(peer, cids, Math.min(ms ?? 1000, 1000)),
+      onRepair: (setId, index) => { asks.push([setId, index]); return accept; },
+    });
+    const key = target.setId + ':0';
+    await prober.probeOnce();
+    t += 3600_000; await prober.probeOnce();
+    t += 3600_000; await prober.probeOnce(); // 3 failures over 2h: signalled, but nobody accepted
+    expect(asks).toEqual([[target.setId, 0]]);
+    expect(prober.stats.repairs).toBe(0);
+    expect((await readProbeState(repo)).shards[key]!.history).toHaveLength(3);
+    accept = true;
+    t += 3600_000; await prober.probeOnce(); // the next failed probe asks again, and is accepted
+    expect(asks).toEqual([[target.setId, 0], [target.setId, 0]]);
+    expect(prober.stats.repairs).toBe(1);
+    expect((await readProbeState(repo)).shards[key]!.history).toHaveLength(0);
   });
 
   it('stays inside the daily budget and waits on battery', async () => {
