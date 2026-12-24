@@ -30,6 +30,7 @@ import { loadProductEntry } from './entryLoader.js';
 import { apiOptionsFor, applyCliPoints, cliPoint, memoryExtraSourcesOf, memoryGroupsOf, runDaemonHooks, type CliContext, type DaemonStop } from './extensions.js';
 import type { ErasureLayout } from '@ghostdrive/protocol';
 import { AiUpstream } from './ai.js';
+import { mutateProviderConfig, readProviderConfig, type ConfigDeal } from './providerConfig.js';
 
 const program = new Command();
 program.name('ghostdrive').description('Ghostdrive node — encrypted, peer-to-peer, IPFS-compatible storage · ghostdrive.com · DRIVE 369 DAO').version('0.1.0')
@@ -611,29 +612,6 @@ program.command('prove <cap>').description('answer a StorageEscrow epoch: segmen
 
 // ── storage provider (StorageEscrow deals) ──
 
-type ConfigDeal = { dealId: string; cap: string } | { dealId: string; shard: { layout: ErasureLayout; index: number; replica?: { v: 1; cids: readonly string[] }; pad?: number } };
-interface ProviderConfig {
-  rpcUrl: string;
-  escrow: string;
-  registry?: string;
-  deals: ConfigDeal[];
-  /** Accept deal offers from data owners automatically (see offers.ts). */
-  offers?: { minPricePerGiBEpoch: string; maxStake: string; tokens?: string[] };
-  /** Who runs this node, told to owners so they keep at most m shards of a file with one operator (cohorts.ts). */
-  operator?: string;
-}
-
-async function readProviderConfig(repo: Repo): Promise<ProviderConfig | null> {
-  const { readFile: rf } = await import('node:fs/promises');
-  const { join } = await import('node:path');
-  try { return JSON.parse(await rf(join(repo.path, 'provider.json'), 'utf8')) as ProviderConfig; } catch { return null; }
-}
-
-async function writeProviderConfig(repo: Repo, cfg: ProviderConfig): Promise<void> {
-  const { join } = await import('node:path');
-  await writeFile(join(repo.path, 'provider.json'), JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
-}
-
 const providerCmd = program.command('provider').description('serve StorageEscrow deals: prove every epoch, repair lost blocks');
 
 providerCmd.command('setup').description('set the chain RPC and the StorageEscrow address')
@@ -646,14 +624,16 @@ providerCmd.command('setup').description('set the chain RPC and the StorageEscro
     const operator = o.operator === undefined ? undefined : cohortLabel(o.operator);
     if (o.operator !== undefined && !operator) throw new Error('--operator: 1–48 letters, digits, dots, dashes or underscores');
     const repo = await openRepo(repoPath());
-    const cfg = (await readProviderConfig(repo)) ?? { rpcUrl: o.rpc, escrow: o.escrow, deals: [] };
-    // Deal ids belong to one escrow contract; a new escrow starts its own numbering, so the old list would collide.
-    const moved = cfg.escrow.toLowerCase() !== o.escrow.toLowerCase() && cfg.deals.length > 0;
-    await writeProviderConfig(repo, {
-      ...cfg, rpcUrl: o.rpc, escrow: o.escrow, deals: moved ? [] : cfg.deals, ...(o.registry ? { registry: o.registry } : {}),
-      ...(operator ? { operator } : {}),
+    const dropped = await mutateProviderConfig(repo.path, (disk) => {
+      const cfg = disk ?? { rpcUrl: o.rpc, escrow: o.escrow, deals: [] };
+      // Deal ids belong to one escrow contract; a new escrow starts its own numbering, so the old list would collide.
+      const moved = cfg.escrow.toLowerCase() !== o.escrow.toLowerCase() && cfg.deals.length > 0;
+      return {
+        out: moved ? cfg.deals.length : 0,
+        cfg: { ...cfg, rpcUrl: o.rpc, escrow: o.escrow, deals: moved ? [] : cfg.deals, ...(o.registry ? { registry: o.registry } : {}), ...(operator ? { operator } : {}) },
+      };
     });
-    print(`saved.${moved ? ` ${cfg.deals.length} deal(s) of the previous escrow dropped.` : ''} Set GHOSTDRIVE_PROVIDER_KEY in the daemon environment (never stored on disk).`);
+    print('saved.' + (dropped ? ' ' + dropped + ' deal(s) of the previous escrow dropped.' : '') + ' Set GHOSTDRIVE_PROVIDER_KEY in the daemon environment (never stored on disk).');
   });
 
 providerCmd.command('offers')
@@ -664,26 +644,30 @@ providerCmd.command('offers')
   .option('--off', 'stop accepting offers')
   .action(async (o: { minPrice: string; maxStake: string; token?: string[]; off?: boolean }) => {
     const repo = await openRepo(repoPath());
-    const cfg = await readProviderConfig(repo);
-    if (!cfg) throw new Error('run `ghostdrive provider setup` first');
-    if (o.off) delete cfg.offers;
-    else {
-      const tokens = (o.token ?? []).filter((t) => /^0x[0-9a-fA-F]{40}$/.test(t));
-      if (tokens.length === 0) throw new Error('name at least one settlement token with --token <address>');
-      cfg.offers = { minPricePerGiBEpoch: String(BigInt(o.minPrice)), maxStake: String(BigInt(o.maxStake)), tokens };
-    }
-    await writeProviderConfig(repo, cfg);
+    const cfg = await mutateProviderConfig(repo.path, (disk) => {
+      if (!disk) throw new Error('run `ghostdrive provider setup` first');
+      const next = { ...disk };
+      if (o.off) delete next.offers;
+      else {
+        const tokens = (o.token ?? []).filter((t) => /^0x[0-9a-fA-F]{40}$/.test(t));
+        if (tokens.length === 0) throw new Error('name at least one settlement token with --token <address>');
+        next.offers = { minPricePerGiBEpoch: String(BigInt(o.minPrice)), maxStake: String(BigInt(o.maxStake)), tokens };
+      }
+      return { cfg: next, out: next };
+    });
+    if (!cfg) return;
     print(o.off ? 'offers off' : `accepting offers at ≥ ${cfg.offers!.minPricePerGiBEpoch} per GiB per epoch, stake ≤ ${cfg.offers!.maxStake} (restart the daemon)`);
   });
 
 providerCmd.command('add <dealId> <cap>').description('serve a deal (the file must be stored on this node)')
   .action(async (dealId: string, cap: string) => {
     const repo = await openRepo(repoPath());
-    const cfg = await readProviderConfig(repo);
-    if (!cfg) throw new Error('run `ghostdrive provider setup` first');
-    cfg.deals = [...cfg.deals.filter((d) => d.dealId !== dealId), { dealId, cap }];
-    await writeProviderConfig(repo, cfg);
-    print(`serving deal ${dealId} (${cfg.deals.length} deal(s) total)`);
+    const total = await mutateProviderConfig(repo.path, (disk) => {
+      if (!disk) throw new Error('run `ghostdrive provider setup` first');
+      const deals = [...disk.deals.filter((d) => d.dealId !== dealId), { dealId, cap }];
+      return { cfg: { ...disk, deals }, out: deals.length };
+    });
+    print('serving deal ' + dealId + ' (' + total + ' deal(s) total)');
   });
 
 providerCmd.command('add-shard <dealId> <layoutFile>')
@@ -692,14 +676,15 @@ providerCmd.command('add-shard <dealId> <layoutFile>')
   .action(async (dealId: string, layoutFile: string, o: { index: string }) => {
     const { shardBlocks } = await import('@ghostdrive/protocol');
     const repo = await openRepo(repoPath());
-    const cfg = await readProviderConfig(repo);
-    if (!cfg) throw new Error('run `ghostdrive provider setup` first');
     const layout = JSON.parse(await readFile(layoutFile, 'utf8')) as ErasureLayout;
     const index = Number(o.index);
     const blocks = shardBlocks(layout, index); // validates the layout version and the index
-    cfg.deals = [...cfg.deals.filter((d) => d.dealId !== dealId), { dealId, shard: { layout, index } }];
-    await writeProviderConfig(repo, cfg);
-    print(`serving deal ${dealId}: shard ${index} of RS(${layout.k},${layout.m}), ${blocks.length} block(s) (${cfg.deals.length} deal(s) total)`);
+    await mutateProviderConfig(repo.path, (disk) => {
+      if (!disk) throw new Error('run `ghostdrive provider setup` first');
+      const deals = [...disk.deals.filter((d) => d.dealId !== dealId), { dealId, shard: { layout, index } }];
+      return { cfg: { ...disk, deals }, out: undefined };
+    });
+    print('serving deal ' + dealId + ': shard ' + index + ' of RS(' + layout.k + ',' + layout.m + '), ' + blocks.length + ' block(s)');
   });
 
 async function chainClients(rpcUrl: string, key?: string) {
@@ -722,7 +707,7 @@ providerCmd.command('register')
   .option('--region <XX>', 'two-letter country code', 'ZZ')
   .action(async (o: { endpoint: string; price: string; capacity: string; stake: string; region: string }) => {
     const repo = await openRepo(repoPath());
-    const cfg = await readProviderConfig(repo);
+    const cfg = await readProviderConfig(repo.path);
     if (!cfg?.registry) throw new Error('run `ghostdrive provider setup --registry <address>` first');
     const key = process.env.GHOSTDRIVE_PROVIDER_KEY;
     if (!key) throw new Error('set GHOSTDRIVE_PROVIDER_KEY');
@@ -753,7 +738,7 @@ providerCmd.command('restake')
   .option('--margin <percent>', 'margin above the minimum, in percent', '25')
   .action(async (o: { margin: string }) => {
     const repo = await openRepo(repoPath());
-    const cfg = await readProviderConfig(repo);
+    const cfg = await readProviderConfig(repo.path);
     if (!cfg?.registry) throw new Error('run `ghostdrive provider setup --registry <address>` first');
     const key = process.env.GHOSTDRIVE_PROVIDER_KEY;
     if (!key) throw new Error('set GHOSTDRIVE_PROVIDER_KEY');
@@ -775,7 +760,7 @@ program.command('market')
   .option('--max-price <units>', 'highest price per GiB per epoch')
   .action(async (o: { count: string; shardGib: string; maxPrice?: string }) => {
     const repo = await openRepo(repoPath());
-    const cfg = await readProviderConfig(repo);
+    const cfg = await readProviderConfig(repo.path);
     if (!cfg?.registry) throw new Error('run `ghostdrive provider setup --registry <address>` first');
     const { readListings, readReputation, reliability, selectProviders, NotEnoughProvidersError } = await import('./market.js');
     const { publicClient } = await chainClients(cfg.rpcUrl);
@@ -798,7 +783,7 @@ program.command('market')
 
 /** Start the provider service inside the daemon when configured and a key is present. */
 async function maybeStartProvider(repo: Repo, node: GhostNode): Promise<void> {
-  const cfg = await readProviderConfig(repo);
+  const cfg = await readProviderConfig(repo.path);
   if (!cfg || (cfg.deals.length === 0 && !cfg.offers)) return;
   const key = process.env.GHOSTDRIVE_PROVIDER_KEY;
   if (!key) { print('provider: deals configured but GHOSTDRIVE_PROVIDER_KEY is not set; not proving'); return; }
@@ -855,12 +840,11 @@ async function maybeStartProvider(repo: Repo, node: GhostNode): Promise<void> {
       gasStamp: () => gas.last?.balanceWei ?? '',
       onAccepted: async (deal) => {
         // Persist, so the deal is served again after a restart.
-        const now = (await readProviderConfig(repo)) ?? cfg;
-        const entry: ConfigDeal = 'shard' in deal
-          ? { dealId: String(deal.dealId), shard: deal.shard }
-          : { dealId: String(deal.dealId), cap: deal.cap };
-        now.deals = [...now.deals.filter((d) => d.dealId !== entry.dealId), entry];
-        await writeProviderConfig(repo, now);
+        const entry: ConfigDeal = 'shard' in deal ? { dealId: String(deal.dealId), shard: deal.shard } : { dealId: String(deal.dealId), cap: deal.cap };
+          await mutateProviderConfig(repo.path, (disk) => {
+            const now = disk ?? cfg;
+            return { cfg: { ...now, deals: [...now.deals.filter((d) => d.dealId !== entry.dealId), entry] }, out: undefined };
+          });
         print(`provider: accepted offer for deal ${deal.dealId}`);
       },
     });
@@ -876,7 +860,7 @@ async function maybeStartProvider(repo: Repo, node: GhostNode): Promise<void> {
 async function maybeStartRepairDelegate(repo: Repo, node: GhostNode): Promise<void> {
   const key = process.env.GHOSTDRIVE_REPAIR_KEY ?? process.env.GHOSTDRIVE_PROVIDER_KEY;
   if (!key) return;
-  const rpc = (await readProviderConfig(repo))?.rpcUrl ?? (await (await import('./owner.js')).readOwnerConfig(repo.path))?.rpcUrl;
+  const rpc = (await readProviderConfig(repo.path))?.rpcUrl ?? (await (await import('./owner.js')).readOwnerConfig(repo.path))?.rpcUrl;
   if (!rpc) return;
   const { RepairWatcher, serveRepairTickets } = await import('./repair.js');
   const { repairAllowsSameSubnet } = await import('./pins.js');
