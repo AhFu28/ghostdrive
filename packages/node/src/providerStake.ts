@@ -10,6 +10,7 @@
  * a week: a provider that keeps getting slashed must stay delisted, that is the safeguard working.
  */
 import type { Account, Address, Chain, PublicClient, Transport, WalletClient } from 'viem';
+import { serialized } from './accountQueue.js';
 
 const REGISTRY = [
   { type: 'function', name: 'MIN_STAKE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint128' }] },
@@ -93,9 +94,13 @@ export async function restakeTo(
     return { state: plan.state, stake: p.stake, minStake, sent: 0n, reason: `needs ${plan.topUp} plus a ${reserve} reserve for deal stakes, wallet holds ${balance} of ${token}` };
   }
   const w = o.walletClient;
+  // Approve + addStake through the per-account nonce queue: provider proofs/withdraws
+  // and DealIntake accepts share this wallet, and two sends racing for one nonce make
+  // one fail or replace the other.
+  await serialized(me, async () => {
   const allowance = await pub.readContract({ address: token, abi: ERC20, functionName: 'allowance', args: [me, registry] });
   if (allowance < plan.topUp) await pub.waitForTransactionReceipt({ hash: await w.writeContract({ address: token, abi: ERC20, functionName: 'approve', args: [registry, plan.topUp], account: w.account, chain: w.chain }) });
-  await pub.waitForTransactionReceipt({ hash: await w.writeContract({ address: registry, abi: REGISTRY, functionName: 'addStake', args: [plan.topUp], account: w.account, chain: w.chain }) });
+  await pub.waitForTransactionReceipt({ hash: await w.writeContract({ address: registry, abi: REGISTRY, functionName: 'addStake', args: [plan.topUp], account: w.account, chain: w.chain }) });  });
   return { state: 'listed', stake: p.stake + plan.topUp, minStake, sent: plan.topUp };
 }
 
