@@ -27,16 +27,44 @@ async function ownerOrThrow(repoPath: string): Promise<OwnerConfig> {
   return cfg;
 }
 
-async function fileBlocks(store: PinBlockstore, cap: string): Promise<Uint8Array[]> {
-  let cids: string[];
-  try { cids = await blocksOf(store as never, cap); } catch (err) {
+/** In the daemon the store is a network reader, so a large file must not fan out one fetch per block. */
+const MAX_BLOCK_FETCHES = 8;
+
+async function fileCids(store: PinBlockstore, cap: string): Promise<string[]> {
+  try { return await blocksOf(store as never, cap); } catch (err) {
     throw new PinRequestError(`cannot read this file's blocks on this node: ${err instanceof Error ? err.message : String(err)}`, 404);
   }
-  return Promise.all(cids.map(async (cid) => {
-    const b = await store.get(cid);
-    if (!b) throw new PinRequestError(`block ${cid} is not on this node yet (turn on backup, or open the file once)`, 404);
-    return b;
-  }));
+}
+
+/** Fetches blocks with at most MAX_BLOCK_FETCHES in flight, in CID order; the first failure starts no new fetches. */
+async function mapBlocks<T>(store: PinBlockstore, cids: string[], fn: (b: Uint8Array) => T): Promise<T[]> {
+  const out = new Array<T>(cids.length);
+  let next = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < cids.length) {
+      const i = next++;
+      const cid = cids[i]!;
+      try {
+        const b = await store.get(cid);
+        if (!b) throw new PinRequestError(`block ${cid} is not on this node yet (turn on backup, or open the file first)`, 404);
+        out[i] = fn(b);
+      } catch (err) { failed = true; throw err; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(MAX_BLOCK_FETCHES, cids.length) }, () => worker()));
+  return out;
+}
+
+async function fileBlocks(store: PinBlockstore, cap: string): Promise<Uint8Array[]> {
+  return mapBlocks(store, await fileCids(store, cap), (b) => b);
+}
+
+/** Total bytes and block count for a quote, without holding the file's bytes. */
+async function fileSize(store: PinBlockstore, cap: string): Promise<{ bytes: number; blocks: number }> {
+  const cids = await fileCids(store, cap);
+  const lengths = await mapBlocks(store, cids, (b) => b.length);
+  return { bytes: lengths.reduce((n, len) => n + len, 0), blocks: cids.length };
 }
 
 export interface PinQuoteRequest { readonly cap: string; readonly tier: 'cold' | 'hot'; readonly months: number }
@@ -58,8 +86,11 @@ async function paymentToken(cfg: OwnerConfig, reader?: TokenReader): Promise<Tok
  */
 export async function quoteForCap(repoPath: string, store: PinBlockstore, r: PinQuoteRequest, reader?: TokenReader): Promise<PinQuoteWithToken> {
   const cfg = await ownerOrThrow(repoPath);
-  const blocks = await fileBlocks(store, r.cap);
-  const bytes = blocks.reduce((n, b) => n + b.length, 0);
+  const { bytes, blocks } = await fileSize(store, r.cap);
+  return quoteFrom(cfg, r, bytes, blocks, reader);
+}
+
+async function quoteFrom(cfg: OwnerConfig, r: PinQuoteRequest, bytes: number, blocks: number, reader?: TokenReader): Promise<PinQuoteWithToken> {
   const meta = await paymentToken(cfg, reader);
   const tokenUsd = tokenUsdFor(meta, cfg.tokenUsd);
   if (tokenUsd === null) throw new PinRequestError(`the price of ${meta.symbol} is not known: run \`ghostdrive owner setup --token-usd <usd>\``, 409);
@@ -67,7 +98,7 @@ export async function quoteForCap(repoPath: string, store: PinBlockstore, r: Pin
     if (r.tier === 'hot') tierProviders('hot', cfg.hotProviders ?? []);
     // unlinkable pins run for a bucketed term (1 / 3 / 6 / 12 months): the deal's length no longer singles it out
     const months = cfg.unlinkable === false ? r.months : bucketMonths(r.months);
-    return { ...quotePin({ tier: r.tier, bytes, blocks: blocks.length, months, tokenUsd, decimals: meta.decimals }), tokenUsd, symbol: meta.symbol };
+    return { ...quotePin({ tier: r.tier, bytes, blocks, months, tokenUsd, decimals: meta.decimals }), tokenUsd, symbol: meta.symbol };
   } catch (err) {
     throw new PinRequestError(err instanceof Error ? err.message : String(err));
   }
@@ -108,8 +139,8 @@ export async function createPin(
   reader?: TokenReader,
 ): Promise<{ id: string; quote: PinQuoteWithToken; already: boolean; repriced?: boolean }> {
   const cfg = await ownerOrThrow(repoPath);
-  const quote = await quoteForCap(repoPath, store, r, reader);
   const blocks = await fileBlocks(store, r.cap);
+  const quote = await quoteFrom(cfg, r, blocks.reduce((n, b) => n + b.length, 0), blocks.length, reader);
   const { k, m } = tierLayout(r.tier, blocks.length);
   const plan = await planErasure(blocks, k, m);
   for (const [cid, bytes] of plan.parityBlocks) await store.put(cid, bytes);
