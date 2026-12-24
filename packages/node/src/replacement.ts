@@ -323,8 +323,50 @@ export function cohortRiskOf(set: ShardSet, sources?: CohortSources): CohortRisk
   return assessCohorts(set.deals.map((d) => ({ index: d.index, cohort: d.provider ? cohortOf(d.provider, sources) : null })), set.layout);
 }
 
+/**
+ * One market read shared for a TTL: concurrent and sequential callers within the window
+ * get the same promise, so a pass placing many shards pays for one registry pagination /
+ * reputation log scan instead of one per shard. A failed read is not cached — the next
+ * caller retries immediately. Data can be stale by up to the TTL; placement is still
+ * held by the endpoint proof, the preflight, and the local refusedUntil memory.
+ */
+export class MarketReadCache<T> {
+  private entry: { at: number; value: Promise<T> } | undefined;
+
+  constructor(
+    private readonly ttlMs = 60_000,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  get(load: () => Promise<T>): Promise<T> {
+    const at = this.now();
+    if (this.entry && at - this.entry.at < this.ttlMs) return this.entry.value;
+    const value = load();
+    this.entry = { at, value };
+    value.catch(() => {
+      if (this.entry?.value === value) this.entry = undefined;
+    });
+    return value;
+  }
+}
+
 export class ShardKeeper {
   readonly stats = { settled: 0, placed: 0, replaced: 0, moved: 0, refused: 0, slashed: 0 };
+  // Listings and reputation are the same for every shard placed in a pass; cache each
+  // read for a minute (the keeper tick) instead of re-scanning per shard. Separate
+  // caches: settling a pending cancel needs listings only and must not pay for, or
+  // wait on, a reputation scan.
+  private readonly listingsCache = new MarketReadCache<ProviderListing[]>();
+  private readonly reputationCache = new MarketReadCache<Awaited<ReturnType<typeof readReputation>>>();
+
+  private marketListings(): Promise<ProviderListing[]> {
+    return this.listingsCache.get(() => readListings(this.opts.publicClient, this.opts.registry));
+  }
+
+  private marketReputation(): Promise<Awaited<ReturnType<typeof readReputation>>> {
+    return this.reputationCache.get(() => readReputation(this.opts.publicClient, this.opts.escrow));
+  }
+
 
   private refusalCooldown(): number { return this.opts.refusalCooldownMs ?? 3_600_000; }
 
