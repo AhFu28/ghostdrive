@@ -263,15 +263,33 @@ export interface ProviderScore {
 }
 
 /**
+ * The newer of two reports from one signer for one day. A day's tallies only grow as more probes are
+ * recorded, so the report counting more probes in total is the later snapshot; the body carries no
+ * timestamp or sequence to compare instead. Equal totals (for example two devices of one owner, whose
+ * tallies are not merged) break by signature, so the choice is the same whatever order the reports
+ * were collected in.
+ */
+export function newerProbeReport(a: SignedProbeReport, b: SignedProbeReport): SignedProbeReport {
+  const total = (r: SignedProbeReport): number => r.body.results.reduce((sum, t) => sum + t.ok + t.fail, 0);
+  const byTotal = total(a) - total(b);
+  if (byTotal !== 0) return byTotal > 0 ? a : b;
+  return a.sig >= b.sig ? a : b;
+}
+
+/**
  * Scores from verified reports. Reporters are day keys (epochSigner), so they are met one day at a time: each day,
  * a reporter is one vote per provider (its latest report of the day counts) and the day's trimmed median is taken;
  * the score is then the median over the days on which at least `minOwners` reporters met (all days when none did,
  * and the score is then not `sufficient`). `owners` is the median number of reporters on those days.
  */
 export function providerScores(reports: readonly SignedProbeReport[], minOwners = MIN_OWNERS): ProviderScore[] {
-  // latest report per (reporter, day): a re-sent report replaces, never adds
+  // latest report per (reporter, day): the newer snapshot wins, a stale re-send never replaces it, and reports never add
   const latest = new Map<string, SignedProbeReport>();
-  for (const r of reports) latest.set(`${r.signer}:${r.body.day}`, r);
+  for (const r of reports) {
+    const key = `${r.signer}:${r.body.day}`;
+    const kept = latest.get(key);
+    latest.set(key, kept ? newerProbeReport(kept, r) : r);
+  }
   // provider → day → reporter → tallies
   const per = new Map<string, Map<number, Map<string, { ok: number; fail: number; lat: number | null }>>>();
   for (const r of latest.values()) {
