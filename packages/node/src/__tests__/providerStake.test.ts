@@ -80,6 +80,24 @@ describe('stake watch', () => {
     expect(c.st.stake).toBe(MIN + MIN / 4n);
   });
 
+  it('a broadcast addStake whose receipt is unreadable counts against the weekly cap', async () => {
+    const c = fakeChain(MIN - 3_600n, 1_000n * 10n ** 6n);
+    let receipts = 0;
+    c.publicClient.waitForTransactionReceipt = async () => {
+      if (++receipts > 1) throw new Error('receipt not readable yet'); // the approve lands, the addStake receipt does not
+      return { status: 'success' };
+    };
+    const lines: string[] = [];
+    const w = watch(c, { maxRestakes: 1, log: (l) => lines.push(l) });
+    await w.check();
+    expect(c.writes).toEqual(['approve', 'addStake']);
+    c.st.stake = MIN - 3_600n; // the broadcast has not landed: the stake read has not risen
+    await w.check();
+    expect(c.writes).toEqual(['approve', 'addStake']); // no second top-up: the cap counted the broadcast
+    expect(lines.some((l) => /not readable/.test(l))).toBe(true);
+    expect(lines.some((l) => /listed again/.test(l))).toBe(false);
+  });
+
   it('too few tokens (with the reserve for deal stakes): says so and sends nothing', async () => {
     const c = fakeChain(MIN - 3_600n, 30n * 10n ** 6n);
     const lines: string[] = [];
