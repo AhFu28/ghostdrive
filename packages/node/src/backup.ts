@@ -41,6 +41,34 @@ export interface BackupStats {
   lastMirror: number;
 }
 
+/**
+ * Fetch unique missing blocks with bounded concurrency, returning the CIDs that arrived.
+ * The network blockstore batches misses that are waiting at the same time into one
+ * want-list and dedupes by CID, so it is designed for many concurrent waiters; fetching
+ * one block at a time pays a full round trip (or a dead holder's timeout) per block and
+ * never gives it more than one. A throw for one CID marks only that CID missing.
+ */
+export async function fetchMissingBlocks(
+  cids: readonly string[],
+  get: (cid: string) => Promise<unknown>,
+  concurrency = 32,
+): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < cids.length) {
+      const cid = cids[next++];
+      try {
+        if (await get(cid)) found.add(cid);
+      } catch {
+        // This CID counts as missing; the other fetches still proceed.
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, cids.length) }, () => worker()));
+  return found;
+}
+
 export class BackupMirror {
   readonly docs: DocStore;
   readonly sync: DocSync;
@@ -93,15 +121,25 @@ export class BackupMirror {
     this.mirroring = this.mirroring.then(async () => {
       const { live } = readFilesDoc(await this.docs.get<FilesDoc>(FILES_DOC));
       let blocks = 0; let missing = 0;
+      // Manifest resolution stays per entry (a missing manifest counts once for that
+      // entry), but the block fetches are collected first: unique CIDs with their
+      // occurrence counts, so a block shared across files is fetched once and the
+      // per-occurrence stats are exactly as before.
+      const wanted = new Map<string, number>();
       for (const entry of live) {
         try {
           for (const cid of await blocksOf(this.node.network, entry.capString)) {
-            if (await this.node.local.has(cid) || await this.node.network.get(cid)) blocks += 1;
-            else missing += 1;
+            if (await this.node.local.has(cid)) blocks += 1;
+            else wanted.set(cid, (wanted.get(cid) ?? 0) + 1);
           }
         } catch {
-          missing += 1; // manifest not reachable yet; retried on the next change or announce
+          missing += 1; // manifest not reachable yet; the next mirror retries
         }
+      }
+      const fetched = await fetchMissingBlocks([...wanted.keys()], (cid) => this.node.network.get(cid));
+      for (const [cid, occurrences] of wanted) {
+        if (fetched.has(cid)) blocks += occurrences;
+        else missing += occurrences;
       }
       Object.assign(this.stats, { files: live.length, blocks, missing, lastMirror: Date.now() });
     });
