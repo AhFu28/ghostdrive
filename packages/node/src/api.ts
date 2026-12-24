@@ -60,6 +60,31 @@ export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/**
+ * Fetch audit-failed blocks back eight at a time. Sequentially, a full audit after corruption
+ * held the HTTP request for the sum of every dead block's network deadline, and one-by-one
+ * gets defeat the network store's want-list batching. Outcome is recorded per index, so the
+ * repaired/unrepaired order and the response shape are exactly as before; a failed or missing
+ * fetch stays unrepaired.
+ */
+export async function repairFailedBlocks(
+  reader: { get(cid: string): Promise<Uint8Array | undefined> },
+  failed: readonly string[],
+): Promise<{ repaired: string[]; unrepaired: string[] }> {
+  const outcomes = new Array<boolean>(failed.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(8, failed.length) }, async () => {
+    while (next < failed.length) {
+      const i = next++;
+      outcomes[i] = !!(await reader.get(failed[i]!).catch(() => undefined));
+    }
+  }));
+  const repaired: string[] = [];
+  const unrepaired: string[] = [];
+  failed.forEach((cid, i) => (outcomes[i] ? repaired : unrepaired).push(cid));
+  return { repaired, unrepaired };
+}
+
 export function send(res: ServerResponse, status: number, body: unknown): void {
   const json = JSON.stringify(body);
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -408,12 +433,9 @@ export function createApiServer(node: GhostNode, token: string, options: ApiOpti
           const body = req.headers['content-length'] && req.headers['content-length'] !== '0' ? await readJson(req) : {};
           const result = await selfAudit(node.local, body.full === true ? Number.POSITIVE_INFINITY : 64);
           if (body.repair !== true || result.failed.length === 0) return send(res, 200, result);
-          const repaired: string[] = [];
-          const unrepaired: string[] = [];
-          for (const cid of result.failed) {
-            const block = await node.reader.get(cid).catch(() => undefined);
-            (block ? repaired : unrepaired).push(cid);
-          }
+          // Bounded pool of eight; order and response shape unchanged (repairFailedBlocks).
+            const { repaired, unrepaired } = await repairFailedBlocks(node.reader, result.failed);
+            // repaired/unrepaired already partitioned by repairFailedBlocks above.
           return send(res, 200, { ...result, repaired, unrepaired });
         }
         if (route === 'GET /v1/probes') {
