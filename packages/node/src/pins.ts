@@ -112,7 +112,7 @@ export async function createPin(
   const blocks = await fileBlocks(store, r.cap);
   const { k, m } = tierLayout(r.tier, blocks.length);
   const plan = await planErasure(blocks, k, m);
-  for (const [cid, bytes] of plan.parityBlocks) await store.put(cid, bytes);
+  await putParityBlocks(store, plan.parityBlocks);
   const unique = r.uniqueReplicas ?? r.tier === 'hot';
   const id = setId(plan.layout, unique);
   const spec = PIN_TIERS[r.tier];
@@ -232,4 +232,26 @@ export async function unpin(repoPath: string, id: string): Promise<{ id: string;
     return { cfg, out: undefined };
   });
   return { id, paused: true };
+}
+
+
+/** Store a pin's parity blocks eight at a time instead of one by one: a cold 1 GiB pin has on the
+ * order of sixteen hundred 256 KiB parity blocks, and each put is independent and idempotent by
+ * CID. Every block is stored before this resolves, and a failed put rejects — so `createPin`
+ * still writes no owner.json set for a pin whose parity is not all on the node, and a retry can
+ * simply store the same CIDs again. */
+export async function putParityBlocks(
+  store: Pick<PinBlockstore, 'put'>,
+  blocks: Iterable<readonly [string, Uint8Array]>,
+): Promise<void> {
+  const entries = [...blocks];
+  let next = 0;
+  const workers = Array.from({ length: Math.min(8, entries.length) }, async () => {
+    while (next < entries.length) {
+      const [cid, bytes] = entries[next] as readonly [string, Uint8Array];
+      next += 1;
+      await store.put(cid, bytes);
+    }
+  });
+  await Promise.all(workers);
 }
