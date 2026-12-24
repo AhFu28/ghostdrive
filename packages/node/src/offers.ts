@@ -474,6 +474,18 @@ export class DealIntake {
     const minPrice = minPerGiB * BigInt(Math.max(1, Math.ceil(c.bytes / GiB)));
     if (pricePerEpoch < minPrice) return refuse(`price ${pricePerEpoch} below ${minPrice} per epoch`);
 
+    // The download above can take a while, and the owner can cancel an Open deal at any time (or another
+    // process of this wallet can accept it): re-read the deal before the stake approve, so a deal that is
+    // no longer Open for this wallet is refused hard here instead of burning gas on an approve and an
+    // acceptDeal that reverts WrongStatus, answered as a temporary failure for a terminal deal.
+    const fresh = await publicClient
+      .readContract({ address: escrow, abi: ESCROW_ABI, functionName: 'deals', args: [dealId] })
+      .catch(() => null);
+    if (!fresh) return refuse('could not re-read the deal before accepting', this.retryMs(), 'accept');
+    if (fresh[13] !== STATUS_OPEN || fresh[1].toLowerCase() !== walletClient.account.address.toLowerCase()) {
+      return refuse('deal is not open');
+    }
+
     // a failed accept (simulation revert, too little gas, an RPC error, a mined revert) may pass on the next try
     let tx: `0x${string}` | undefined;
     let sentNonce: number | undefined;
