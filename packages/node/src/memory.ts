@@ -168,7 +168,7 @@ export class NodeMemory {
       for (const entry of gFiles) if (isIndexableFile(entry)) groupFiles.push({ group: g.group, entry });
     }
     const live = new Set([...sources.map((s) => s.ref), ...readable.map((f) => fileRef(f.cid)), ...groupFiles.map((f) => groupFileRef(f.group.id, f.entry.cid))]);
-    for (const ref of this.index.refList()) if (!live.has(ref)) { this.index.removeRef(ref); this.dirty = true; }
+    if (this.index.removeRefs(this.index.refList().filter((ref) => !live.has(ref))) > 0) this.dirty = true;
     const changed = sources.filter((s) => this.index.fingerprintOf(s.ref) !== fingerprintOf(s));
     const newFiles = readable.filter((f) => this.index.fingerprintOf(fileRef(f.cid)) !== f.cid);
     const newGroupFiles = groupFiles.filter((f) => this.index.fingerprintOf(groupFileRef(f.group.id, f.entry.cid)) !== f.entry.cid);
