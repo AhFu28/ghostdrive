@@ -54,6 +54,39 @@ describe('pulse', () => {
     await pulse.stop();
   });
 
+  it('maps the connections once per stats call and reads peerStore in parallel', async () => {
+    const conns = Array.from({ length: 40 }, (_, i) => ({ id: 'peer-' + i, node: i < 20 }));
+    const peer = (id: string) => ({ toString: () => id, id });
+    let connectionReads = 0;
+    let inFlight = 0;
+    let peak = 0;
+    const lp = {
+      peerId: { toString: () => 'self' },
+      getConnections: () => {
+        connectionReads += 1;
+        return conns.map((c) => ({ remotePeer: peer(c.id) }));
+      },
+      peerStore: {
+        get: async (p: { id: string }) => {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          inFlight -= 1;
+          return { protocols: conns.find((c) => c.id === p.id)?.node ? [NODE] : ['/ipfs/id/1.0.0'] };
+        },
+      },
+      addEventListener: (_: string, _f: Listener) => {},
+    };
+    const pulse = new Pulse({ libp2p: lp as unknown as Libp2p, dir, port: 0, nodeProtocol: NODE, now: () => 1_000_000 });
+    await pulse.start();
+    expect(await pulse.stats()).toMatchObject({ online: 40, nodes: 20 });
+    // One getConnections() snapshot for the whole call, not one rescan per peer.
+    expect(connectionReads).toBe(1);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(32);
+    await pulse.stop();
+  });
+
   it('counts each ticket once, by method and day, keeps them across restarts, and limits an address', async () => {
     const t = Date.parse('2026-11-06T10:00:00Z');
     const f = fakeLibp2p([]);
