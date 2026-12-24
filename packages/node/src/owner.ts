@@ -371,6 +371,12 @@ export function adoptNewSets(live: StoredSet[], disk: readonly StoredSet[]): Sto
     const r = repairOnDisk.get(s.id);
     if (!r) continue;
     if (!s.repair || s.repair.budgetId !== r.budgetId) s.repair = r;
+    // budgetId(owner, setId) is pure, so a budget reopened after exit has exactly the same id:
+    // a disk record with a newer ticket body, or one reviving a live exited record, is that
+    // reopening and is adopted whole (the old ticket/sentTo are dropped so deliverTicket signs
+    // the new body); otherwise the next daemon write would overwrite the funded fresh record
+    // with the exited one. A same/older disk record still only carries the exit in.
+    else if ((r.body?.issuedAt ?? 0) > (s.repair.body?.issuedAt ?? 0) || (s.repair.exited && !r.exited)) s.repair = r;
     else if (r.exited) s.repair.exited = true;
   }
   const known = new Set(live.map((s) => s.id));
