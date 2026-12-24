@@ -9,6 +9,7 @@
  * The service never needs the file's key: deals, repair and proofs operate on ciphertext blocks only.
  */
 import type { ProofCommitment } from './providerGas.js';
+import { serialized } from './accountQueue.js';
 import type { Account, Address, Hex, PublicClient, WalletClient, Chain, Transport } from 'viem';
 import { bytesToHex, hexToBytes } from 'viem';
 import {
@@ -311,6 +312,7 @@ export class ProviderService {
       const drandSig = round === 0n ? new Uint8Array(0) : await (this.opts.drandSignature ?? fetchDrandSignature)(round);
       const beacon = byTime ? await mixBeacon(new Uint8Array(32), drandSig) : await mixBeacon(hexToBytes((await publicClient.getBlock({ blockNumber: startBlock + e * epochBlocks })).hash), drandSig);
       const proofs = await answerEpoch(tree, beacon, deal.dealId, e, challenges);
+      const receipt = await serialized(walletClient.account.address, async () => {
       const hash = await walletClient.writeContract({
         address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'submitProof', chain: walletClient.chain,
         args: [deal.dealId, e, bytesToHex(drandSig), proofs.map((p) => hex(p.segment)), proofs.map((p) => p.path.map(hex))],
@@ -330,8 +332,10 @@ export class ProviderService {
     const { publicClient, walletClient, escrow } = this.opts;
     const owed = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'owed', args: [token, walletClient.account.address] });
     if (owed === 0n) return 0n;
-    const hash = await walletClient.writeContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'withdraw', args: [token], chain: walletClient.chain });
-    const receipt = await publicClient.waitForTransactionReceipt({ hash });
+    const receipt = await serialized(walletClient.account.address, async () => {
+      const hash = await walletClient.writeContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'withdraw', args: [token], chain: walletClient.chain });
+      return publicClient.waitForTransactionReceipt({ hash });
+    });
     if (receipt.status !== 'success') throw new Error('withdraw reverted');
     return owed;
   }
