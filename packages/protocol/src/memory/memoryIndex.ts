@@ -82,16 +82,27 @@ export class MemoryIndex {
   }
 
   removeRef(ref: string): boolean {
-    if (!this.refs.has(ref)) return false;
+    return this.removeRefs([ref]) > 0;
+  }
+
+  /**
+   * Drop many dead sources in one compaction: one scan, one vector-matrix copy and one
+   * row-map rebuild for the whole batch, instead of copying the remaining matrix per
+   * source. Unknown and duplicate refs are ignored; returns how many sources were
+   * actually removed.
+   */
+  removeRefs(refs: readonly string[]): number {
+    const dead = new Set(refs.filter((ref) => this.refs.has(ref)));
+    if (dead.size === 0) return 0;
     const keep: number[] = [];
-    this.chunks.forEach((c, i) => { if (c.ref !== ref) keep.push(i); });
+    this.chunks.forEach((c, i) => { if (!dead.has(c.ref)) keep.push(i); });
     const next = new Float32Array(keep.length * this.dim);
     keep.forEach((row, i) => next.set(this.vectors.subarray(row * this.dim, (row + 1) * this.dim), i * this.dim));
     this.vectors = next;
     this.chunks = keep.map((i) => this.chunks[i] as MemoryChunk);
-    this.refs.delete(ref);
+    for (const ref of dead) this.refs.delete(ref);
     this.rebuildRows();
-    return true;
+    return dead.size;
   }
 
   /**
