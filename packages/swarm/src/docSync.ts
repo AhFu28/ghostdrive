@@ -435,8 +435,13 @@ export class DocSync {
     const today = CID.parse(await this.rendezvousCid(0, ring));
     void this.node.contentRouting.provide(today, { signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
     const found = new Map<string, PeerId>();
-    // Yesterday too, so two devices on either side of midnight UTC still meet.
-    for (const key of [today, CID.parse(await this.rendezvousCid(-1, ring))]) {
+    // Yesterday too: a device that announced just before UTC midnight is under yesterday's key.
+    // Both days are looked up at once — each lookup routinely takes its whole 15 s timeout, so
+    // running them in turn doubled the wait before any exchange started. Each keeps its own
+    // catch, so one lookup failing does not lose the other day's peers; the shared `found` map
+    // still dedupes a peer announced under both keys.
+    const yesterday = CID.parse(await this.rendezvousCid(-1, ring));
+    await Promise.all([today, yesterday].map(async (key) => {
       try {
         for await (const prov of this.node.contentRouting.findProviders(key, { signal: AbortSignal.timeout(15_000) })) {
           if (prov.id.equals(this.node.peerId)) continue;
@@ -444,9 +449,19 @@ export class DocSync {
           found.set(prov.id.toString(), prov.id);
         }
       } catch { /* DHT lookups time out routinely on small networks */ }
-    }
+    }));
+    // Four exchanges at a time: `found` comes from the DHT, so its size is uncontrolled, but one
+    // stale provider record for an offline device must not hold every healthy device behind its
+    // 15 s exchange timeout in provider-arrival order.
+    const peers = [...found.values()];
     let synced = 0;
-    for (const peer of found.values()) if (await this.exchange(peer, ring)) synced += 1;
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, peers.length) }, async () => {
+      while (next < peers.length) {
+        const peer = peers[next++]!;
+        if (await this.exchange(peer, ring)) synced += 1;
+      }
+    }));
     return synced;
   }
 }
