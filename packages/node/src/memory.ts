@@ -7,7 +7,7 @@
  */
 import { join } from 'node:path';
 import {
-  CONSENT_DOC, MAIL_DOC, MEMORY_DIM, MEMORY_MODEL, MemoryIndex, chunksOf, fileRef, fileSource, fingerprintOf, groupFileRef, groupFileSource, groupNoteSources, isIndexableFile, noteSources, readFile, threadSources,
+  CONSENT_DOC, MAIL_DOC, MEMORY_DIM, MEMORY_MODEL, MemoryIndex, chunksOf, fileRef, fileSource, fingerprintOf, groupFileRef, groupFileSource, groupNoteSources, isIndexableFile, noteSources, readFileStream, threadSources,
   type Blockstore, type ChatDocLike, type DocStore, type KeyRing, type MemoryChunk, type MemoryGroup, type MemoryHit, type NotesDocLike, type SnapshotStore, type SourceDoc, type VaultEntry,
 } from '@ghostdrive/protocol';
 
@@ -144,7 +144,23 @@ export class NodeMemory {
   private async fileText(f: VaultEntry): Promise<string> {
     if (!(TEXT_MIME.test(f.mime) || TEXT_EXT.test(f.name))) return '';
     try {
-      const { bytes } = await readFile(this.opts.reader, f.capString);
+      // Read only the prefix that gets indexed: MAX_TEXT_CHARS UTF-16 code units need at most
+      // four UTF-8 bytes each, so 48000 bytes always cover the slice below. readAhead 1 is
+      // mandatory — the default prefetches 32 chunks, most of a large file. Behaviour change,
+      // stated plainly: stopping early skips the whole-file SHA-256 check readFile performs, so
+      // tail corruption no longer marks the file unreadable; the indexed piece is still
+      // authenticated per chunk (CID + AES-GCM) as it streams. Files up to the prefix are
+      // byte-identical, and the NUL check, decode and slice below are unchanged.
+      const parts: Uint8Array[] = [];
+      let collected = 0;
+      for await (const piece of readFileStream(this.opts.reader, f.capString, { readAhead: 1 })) {
+        parts.push(piece);
+        collected += piece.length;
+        if (collected >= MAX_TEXT_CHARS * 4) break;
+      }
+      const bytes = new Uint8Array(collected);
+      let at = 0;
+      for (const part of parts) { bytes.set(part, at); at += part.length; }
       if (bytes.subarray(0, 4096).includes(0)) return '';
       return new TextDecoder().decode(bytes).slice(0, MAX_TEXT_CHARS);
     } catch { return ''; }
