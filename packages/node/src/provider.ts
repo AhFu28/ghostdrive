@@ -281,6 +281,26 @@ export class ProviderService {
     const [, provider, token, root, segmentCount, epochs, epochBlocks, startBlock, , , , , , status, challenges] = d;
     if (status !== STATUS_ACTIVE || provider.toLowerCase() !== walletClient.account.address.toLowerCase()) { this.proofCosts.delete(deal.dealId); return; }
 
+    // Decide what is due before scrubbing: after this epoch's proof is sent (the normal state for
+    // most of an epoch) repair would re-read and CID-verify every block every tick, buying
+    // nothing and delaying later deals in the same pass. proofCosts is still set on every
+    // Active pass so the gas runway stays current.
+    // Windows are seconds from the accepting block's timestamp with drand on, block counts with it off (windowOf).
+    const [byTime, origin] = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'windowOf', args: [deal.dealId, 0n] });
+    // block-counted epochs (drand off, local chains) are costed at 2 s a block
+    this.proofCosts.set(deal.dealId, { epochSeconds: Number(byTime ? epochBlocks : epochBlocks * 2n), challenges: Number(challenges) });
+    const now = byTime ? (await publicClient.getBlock({ blockTag: 'latest' })).timestamp : await publicClient.getBlockNumber();
+    if (now <= origin) return;
+    const current = (now - origin - 1n) / epochBlocks; // epoch whose window contains `now`
+    const due: bigint[] = [];
+    for (let e = current; e >= 0n && e >= current - 1n; e--) {
+      if (e >= epochs) continue;
+      const start = origin + e * epochBlocks;
+      if (now <= start || now > start + epochBlocks) continue;
+      const done = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'proven', args: [deal.dealId, e] });
+      if (!done) due.push(e);
+    }
+    if (due.length === 0) return; // already proven, or no window open: do not touch the blockstore
     const blocks = await this.repair(deal);
     let tree = this.trees.get(deal.dealId);
     if (!tree) {
@@ -292,21 +312,9 @@ export class ProviderService {
       }
       this.trees.set(deal.dealId, tree);
     }
-
-    // Windows are seconds from the accepting block's timestamp with drand on, block counts with it off (windowOf).
-    const [byTime, origin] = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'windowOf', args: [deal.dealId, 0n] });
-    // block-counted epochs (drand off, local chains) are costed at 2 s a block
-    this.proofCosts.set(deal.dealId, { epochSeconds: Number(byTime ? epochBlocks : epochBlocks * 2n), challenges: Number(challenges) });
-    const now = byTime ? (await publicClient.getBlock({ blockTag: 'latest' })).timestamp : await publicClient.getBlockNumber();
-    if (now <= origin) return;
-    const current = (now - origin - 1n) / epochBlocks; // epoch whose window contains `now`
     let proved = false;
-    for (let e = current; e >= 0n && e >= current - 1n; e--) {
-      if (e >= epochs) continue;
+    for (const e of due) {
       const start = origin + e * epochBlocks;
-      if (now <= start || now > start + epochBlocks) continue;
-      const done = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'proven', args: [deal.dealId, e] });
-      if (done) continue;
       const round = await publicClient.readContract({ address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'beaconRound', args: [deal.dealId, e] });
       const drandSig = round === 0n ? new Uint8Array(0) : await (this.opts.drandSignature ?? fetchDrandSignature)(round);
       const beacon = byTime ? await mixBeacon(new Uint8Array(32), drandSig) : await mixBeacon(hexToBytes((await publicClient.getBlock({ blockNumber: startBlock + e * epochBlocks })).hash), drandSig);
