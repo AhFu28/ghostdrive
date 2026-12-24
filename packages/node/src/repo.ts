@@ -214,10 +214,18 @@ export class FsVaultKV implements VaultKV {
   async values() {
     let files: string[] = [];
     try { files = await readdir(this.dir); } catch { return []; }
-    const out: { keyId: string; sealed: string }[] = [];
-    for (const f of files) {
-      try { out.push(JSON.parse(await readFile(join(this.dir, f), 'utf8')) as { keyId: string; sealed: string }); } catch { /* skip */ }
-    }
-    return out;
+    // Read sixteen at a time instead of one by one (see VaultIndex.list): results land by
+    // index, so readdir order and corrupt-file skipping are exactly as before.
+    const out = new Array<{ keyId: string; sealed: string } | undefined>(files.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(16, files.length) }, async () => {
+      while (next < files.length) {
+        const i = next++;
+        try {
+          out[i] = JSON.parse(await readFile(join(this.dir, files[i]!), 'utf8')) as { keyId: string; sealed: string };
+        } catch { /* skip corrupt */ }
+      }
+    }));
+    return out.filter((v): v is { keyId: string; sealed: string } => v !== undefined);
   }
 }
