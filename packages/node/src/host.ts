@@ -212,17 +212,28 @@ export class GhostNode {
       },
     });
 
+    // libp2p is already listening (DHT, relay, transports) and everything below can throw — a bad
+    // keep-alive address, a host hook, messenger/outbox start. Without cleanup the caller gets a
+    // rejection and no handle, while the orphan keeps serving and an in-process retry hits
+    // EADDRINUSE. So each started piece registers its stop on `undo`; on failure they run in
+    // reverse, best-effort, and the original error is rethrown. The body below is wrapped as-is,
+    // without reindenting, so this diff shows only the added registrations and the catch.
+    const undo: Array<() => Promise<void> | void> = [async () => { await libp2p.stop(); }];
+    try {
     subnets.attach(libp2p);
     // Bootstrap peers stay connected under connection pressure, so a flood of attacker peers cannot eclipse us.
     if (opts.bootstrap && opts.bootstrap.length > 0) await keepAlive(libp2p, opts.bootstrap);
     // and if libp2p's own redials run out (the relay was down for a while), dial them again every minute
     const stopRedial = opts.bootstrap && opts.bootstrap.length > 0 ? redialBootstrap(libp2p, opts.bootstrap) : undefined;
+    undo.push(() => stopRedial?.());
     const local = new VerifyingBlockstore(opts.blocks);
     const exchange = new BlockExchange(libp2p, local);
     await exchange.start();
+    undo.push(async () => { await exchange.stop(); });
     // Presence for the devices that connect here: opaque keys, sealed blobs, minutes of memory (swarm rendezvous.ts).
     const rendezvous = new RendezvousServer(libp2p);
     await rendezvous.start();
+    undo.push(async () => { await rendezvous.stop(); });
     const network = new NetworkBlockstore(libp2p, local, exchange, {
       provide: opts.provide ?? true, ...(opts.fetchTimeoutMs !== undefined ? { timeoutMs: opts.fetchTimeoutMs } : {}),
     });
@@ -248,13 +259,24 @@ export class GhostNode {
     node.rendezvous = rendezvous;
     for (const h of hostStartsRegistered()) {
       const stop = await h.run({ node, options: opts });
-      if (stop) node.hostStops.push(stop);
+      if (stop) { node.hostStops.push(stop); undo.push(stop); }
     }
     node.stopReservationRelease = releaseOnDisconnect(libp2p, releaseGraceMs);
     node.stopRedial = stopRedial;
+    undo.push(() => node.stopReservationRelease?.());
     await messenger.start();
+    undo.push(async () => { await messenger.stop(); });
     outbox.start();
+    undo.push(() => outbox.stop());
     return node;
+    } catch (err) {
+      // Reverse, best-effort: a stop that itself throws must neither mask the original error
+      // nor strand the stops behind it.
+      for (const stop of undo.reverse()) {
+        try { await stop(); } catch { /* best effort */ }
+      }
+      throw err;
+    }
   }
 
   static async fromRepo(repo: Repo, overrides: { listen?: readonly string[] } = {}): Promise<GhostNode> {
