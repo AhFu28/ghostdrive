@@ -62,6 +62,32 @@ describe('SubnetLimiter', () => {
     const gate = limiter.gater().denyInboundConnection!;
     expect(await gate({ remoteAddr: multiaddr('/ip4/198.51.100.200/tcp/1') } as never)).toBe(true);
   });
+
+  it('parses each live connection subnet once, then serves deny from the cache', () => {
+    let parses = 0;
+    const conn = (ip: string) => ({ remoteAddr: { toString: () => { parses += 1; return `/ip4/${ip}/tcp/4001`; } } });
+    const stable = [conn('203.0.113.1'), conn('203.0.113.2'), conn('198.51.100.9')];
+    const limiter = new SubnetLimiter({ maxPerSubnet: 32 });
+    limiter.attach({ getConnections: () => stable } as never);
+    expect(limiter.deny('/ip4/203.0.113.99/tcp/4001')).toBe(false);
+    expect(parses).toBe(3);
+    parses = 0;
+    expect(limiter.deny('/ip4/203.0.113.99/tcp/4001')).toBe(false);
+    expect(parses).toBe(0); // main reparsed every live connection on every attempt
+  });
+
+  it('stops counting at the cap without touching later connections', () => {
+    let touched = 0;
+    const conn = (ip: string, count = false) => ({
+      remoteAddr: { toString: () => { if (count) touched += 1; return `/ip4/${ip}/tcp/4001`; } },
+    });
+    const stable = [conn('203.0.113.1'), conn('203.0.113.2'), conn('203.0.113.3', true), conn('203.0.113.4', true)];
+    const limiter = new SubnetLimiter({ maxPerSubnet: 2 });
+    limiter.attach({ getConnections: () => stable } as never);
+    expect(limiter.deny('/ip4/203.0.113.99/tcp/4001')).toBe(true);
+    expect(touched).toBe(0); // main ran the loop to the end even after the cap was reached
+    expect(limiter.refused).toBe(1);
+  });
 });
 
 describe('keepAlive', () => {
