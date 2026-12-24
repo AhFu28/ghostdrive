@@ -57,7 +57,7 @@ describe('repair-tickets.json damage', () => {
     const damaged = '[{"ticket":';
     await writeFile(file, damaged);
     const logs: string[] = [];
-    const watcher = new RepairWatcher({ repoPath: dir, log: (m: string) => logs.push(m) } as never);
+    const watcher = new RepairWatcher({ repoPath: dir, walletClient: { account: { address: addr(9) } }, log: (m: string) => logs.push(m) } as never);
     await (watcher as unknown as { refresh(): Promise<void> }).refresh();
     expect(logs.some((m) => m.includes('damaged'))).toBe(true);
     expect(await readFile(file, 'utf8')).toBe(damaged);
