@@ -378,12 +378,16 @@ export class StorageBroker {
     if (this.dropsSeen.has(signed.sig)) return { code: 409, body: { error: 'this drop was already applied' } };
     this.dropsSeen.set(signed.sig, signed.body.at + 2 * STORAGE_REQUEST_TTL_MS);
     const freedBytes = this.ledger.drop(signed.signer, signed.body.cids);
+    // The drop must be durable in the ledger before its hot bytes go: if the append fails (or
+    // the broker crashes) after the delete, the request is unacknowledged yet the sole-holder
+    // bytes are gone, and a restart replays a ledger that still charges for a block it cannot
+    // serve. Persisting first leaves at worst an orphan hot copy.
+    await this.persist();
     for (const cid of signed.body.cids) {
       if (this.ledger.holders(cid) > 0) continue;
       this.pending.delete(cid);
       await this.hot.delete(cid);
     }
-    await this.persist();
     return { code: 200, body: { freedBytes, usage: this.usage(signed.signer) } };
   }
 
