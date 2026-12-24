@@ -158,4 +158,36 @@ describe('ErasureBlockstore', () => {
     const tooMany = new ErasureBlockstore(network(new Set([0, 1, 2, 3, 4])), [plan.layout]);
     await expect(readFile(tooMany, put.capString)).rejects.toThrow();
   });
+
+  it('returns a rebuilt block even when writing it back fails', async () => {
+    const blocks = [bytes(200, 1), bytes(200, 2)];
+    const plan = await planErasure(blocks, 2, 1);
+    const stripe = plan.layout.stripes[0];
+    const seed = async (): Promise<MemoryBlockstore> => {
+      const inner = new MemoryBlockstore();
+      await inner.put(stripe.data[1], blocks[1]);
+      await inner.put(stripe.parity[0], plan.parityBlocks.get(stripe.parity[0])!);
+      return inner;
+    };
+    // Disk full / quota: every write-back throws. The rebuilt block is already
+    // CID-verified, so get must return it instead of reporting the shard lost.
+    const full = await seed();
+    const quota: Blockstore = {
+      get: (cid) => full.get(cid),
+      put: async () => { throw new Error('QuotaExceededError'); },
+      has: (cid) => full.has(cid),
+      delete: (cid) => full.delete(cid),
+      keys: () => full.keys(),
+    };
+    const store = new ErasureBlockstore(quota, [plan.layout]);
+    expect(same(await store.get(stripe.data[0]), blocks[0])).toBe(true);
+    expect(store.repaired).toBe(0);
+    expect(await full.has(stripe.data[0])).toBe(false);
+    // Control: a working store still gets the write-back and counts it.
+    const healthy = await seed();
+    const control = new ErasureBlockstore(healthy, [plan.layout]);
+    expect(same(await control.get(stripe.data[0]), blocks[0])).toBe(true);
+    expect(control.repaired).toBeGreaterThan(0);
+    expect(await healthy.has(stripe.data[0])).toBe(true);
+  });
 });
