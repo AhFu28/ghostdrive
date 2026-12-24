@@ -293,7 +293,12 @@ export class ErasureBlockstore implements Blockstore {
       job = (async () => {
         const rebuilt = await repairStripe(entry.stripe, entry.k, (c) => this.inner.get(c));
         for (const [c, bytes] of rebuilt) {
-          if (!(await this.inner.has(c))) { await this.inner.put(c, bytes); this.repaired += 1; }
+          // A failed write-back (disk full, storage quota) must not discard blocks that were
+          // already rebuilt and CID-verified: return them, and count only writes that landed.
+          // The next read rebuilds again while the store stays full.
+          try {
+            if (!(await this.inner.has(c))) { await this.inner.put(c, bytes); this.repaired += 1; }
+          } catch { /* rebuilt bytes are still returned below */ }
         }
         return rebuilt;
       })().finally(() => this.inflight.delete(key));
