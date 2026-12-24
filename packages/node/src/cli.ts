@@ -30,6 +30,7 @@ import { loadProductEntry } from './entryLoader.js';
 import { apiOptionsFor, applyCliPoints, cliPoint, memoryExtraSourcesOf, memoryGroupsOf, runDaemonHooks, type CliContext, type DaemonStop } from './extensions.js';
 import type { ErasureLayout } from '@ghostdrive/protocol';
 import { AiUpstream } from './ai.js';
+import { addTunnelConfig } from './meshTunnelConfig.js';
 
 const program = new Command();
 program.name('ghostdrive').description('Ghostdrive node — encrypted, peer-to-peer, IPFS-compatible storage · ghostdrive.com · DRIVE 369 DAO').version('0.1.0')
@@ -345,9 +346,8 @@ program.command('daemon').description('run the node')
           const mesh = node.mesh;
           if (!mesh) throw new Error('the mesh is not running on this node');
           if (tunnels.some((x) => x.local === t.local && x.name !== t.name)) throw new Error(`port ${t.local} is already a tunnel`);
-          await mesh.listen(t, meshTarget(t.remote));
-          tunnels = [...tunnels.filter((x) => x.name !== t.name), t];
-          await setConfig(repo.path, { meshTunnels: tunnels });
+          const added = await addTunnelConfig(tunnels, t, (x) => mesh.listen(x, meshTarget(x.remote)), async (next) => { await setConfig(repo.path, { meshTunnels: next }); });
+        tunnels = added.tunnels;
           print(`mesh: tunnel ${t.name} on 127.0.0.1:${t.local} → ${t.remote}`);
         },
       },
