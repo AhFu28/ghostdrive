@@ -106,13 +106,26 @@ export class ReplicaBlockstore implements Blockstore {
   async get(cid: string): Promise<Uint8Array | undefined> {
     const own = await this.inner.get(cid).catch(() => undefined);
     if (own) return own;
-    for (const c of this.copies.get(cid) ?? []) {
-      const w = await this.inner.get(c.cid).catch(() => undefined);
-      if (!w || (await cidOf(w)) !== c.cid) continue;
-      const plain = whitenBlock(w, c.key, c.position);
-      if ((await cidOf(plain)) === cid) return plain;
-    }
-    return undefined;
+    // Race the copies instead of waiting out each in turn: in the daemon the inner store is the
+    // network, so a dead copy in front burned its whole deadline before a healthy copy was
+    // asked, and superseded copies stay registered in front until restart. First verified
+    // plain wins; both CID checks are unchanged. Duplicate registrations of one copy CID
+    // (the daemon re-registers the whole set on every keeper change) fetch once.
+    const seen = new Set<string>();
+    const attempts = (this.copies.get(cid) ?? [])
+      .filter((c) => !seen.has(c.cid) && seen.add(c.cid))
+      .map(async (c): Promise<Uint8Array | undefined> => {
+        const w = await this.inner.get(c.cid).catch(() => undefined);
+        if (!w || (await cidOf(w)) !== c.cid) return undefined;
+        const plain = whitenBlock(w, c.key, c.position);
+        return (await cidOf(plain)) === cid ? plain : undefined;
+      });
+    return new Promise((resolve) => {
+      let left = attempts.length;
+      if (left === 0) resolve(undefined);
+      const miss = () => { if (--left === 0) resolve(undefined); };
+      for (const attempt of attempts) attempt.then((plain) => { if (plain) resolve(plain); else miss(); }, miss);
+    });
   }
 
   put(cid: string, bytes: Uint8Array): Promise<void> { return this.inner.put(cid, bytes); }
