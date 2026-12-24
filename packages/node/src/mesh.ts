@@ -76,6 +76,8 @@ const dec = <T>(schema: z.ZodType<T>, b: { subarray(): Uint8Array }): T => schem
 export class Mesh {
   /** Connections that passed the proof, by connection id. */
   private readonly trusted = new Map<string, { peer: string; epoch: number; at: number }>();
+  /** In-flight proofs by connection id, shared by concurrent joins on that connection. */
+  private readonly joining = new Map<string, Promise<Connection>>();
   private readonly servers: Server[] = [];
   private readonly log: (line: string) => void;
   private readonly onClose = (e: CustomEvent<Connection>): void => { this.trusted.delete(e.detail.id); };
@@ -169,6 +171,22 @@ export class Mesh {
   async join(target: PeerId | Multiaddr): Promise<Connection> {
     const connection = await this.o.libp2p.dial(target, { signal: AbortSignal.timeout(TIMEOUT_MS * 2) });
     if (await this.stillMesh(connection)) return connection;
+    // Concurrent joins on one connection share a single proof. A burst of local connections
+    // to a tunnel port each used to open its own auth stream, and the responder caps inbound
+    // auth streams, so joins past the cap were rejected and their local connections destroyed
+    // even though one proof makes the connection trusted for all of them. A failed proof is
+    // shared by the concurrent waiters and not cached: the next join proves again.
+    let joining = this.joining.get(connection.id);
+    if (!joining) {
+      joining = this.prove(connection).finally(() => {
+        if (this.joining.get(connection.id) === joining) this.joining.delete(connection.id);
+      });
+      this.joining.set(connection.id, joining);
+    }
+    return joining;
+  }
+
+  private async prove(connection: Connection): Promise<Connection> {
     const s = await this.state();
     const remote = connection.remotePeer.toString();
     const me = this.o.libp2p.peerId.toString();
