@@ -323,6 +323,54 @@ export function cohortRiskOf(set: ShardSet, sources?: CohortSources): CohortRisk
   return assessCohorts(set.deals.map((d) => ({ index: d.index, cohort: d.provider ? cohortOf(d.provider, sources) : null })), set.layout);
 }
 
+/**
+ * Fetch a lost shard's blocks eight at a time instead of one stripe at a time, so the
+ * network blockstore's want-list fills across stripes and one dead stripe does not hold
+ * every healthy block behind it. Results stay in CID order; `onBlock` runs per fetched
+ * block (the plain path re-announces each block as it lands). The first missing block or
+ * error stops new fetches starting, in-flight fetches settle, then the lowest-index
+ * missing CID is reported or the first error is thrown, exactly as the sequential loop
+ * surfaced them.
+ */
+export async function rebuildShardBlocks(
+  cids: readonly string[],
+  get: (cid: string) => Promise<Uint8Array | undefined>,
+  onBlock?: (cid: string, block: Uint8Array) => Promise<void>,
+): Promise<{ blocks: Uint8Array[] } | { missing: string }> {
+  const blocks = new Array<Uint8Array>(cids.length);
+  let next = 0;
+  let missing = -1;
+  let failure: unknown;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && missing < 0) {
+      const i = next;
+      next += 1;
+      if (i >= cids.length) return;
+      const cid = cids[i]!;
+      try {
+        const block = await get(cid);
+        if (!block) {
+          if (missing < 0 || i < missing) missing = i;
+          return;
+        }
+        blocks[i] = block;
+        await onBlock?.(cid, block);
+      } catch (err) {
+        if (!failed) {
+          failed = true;
+          failure = err;
+        }
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, cids.length) }, () => worker()));
+  if (failed) throw failure;
+  if (missing >= 0) return { missing: cids[missing]! };
+  return { blocks };
+}
+
 export class ShardKeeper {
   readonly stats = { settled: 0, placed: 0, replaced: 0, moved: 0, refused: 0, slashed: 0 };
 
@@ -872,12 +920,9 @@ export class ShardKeeper {
     const inner = new ReplicaBlockstore(this.opts.network, set.deals.flatMap((d) => (d.replica && d !== shard
       ? [{ plain: shardBlocks(set.layout, d.index), record: d.replica, dealKey: replicaDealKey(setKey, d.index, d.replica.nonce) }] : [])));
     const rebuild = new ErasureBlockstore(inner, [set.layout]);
-    const blocks: Uint8Array[] = [];
-    for (const cid of shardBlocks(set.layout, shard.index)) {
-      const b = await rebuild.get(cid);
-      if (!b) return null;
-      blocks.push(b);
-    }
+    const rebuilt = await rebuildShardBlocks(shardBlocks(set.layout, shard.index), (cid) => rebuild.get(cid));
+    if ('missing' in rebuilt) return null;
+    const blocks = rebuilt.blocks;
     return { v: 1, nonce, cids: (await whitenShard(blocks, replicaDealKey(setKey, shard.index, nonce))).cids };
   }
 
@@ -1002,13 +1047,15 @@ export class ShardKeeper {
       : this.opts.network;
     const rebuild = new ErasureBlockstore(inner, [set.layout]);
     const cids = shardBlocks(set.layout, shard.index);
-    const blocks: Uint8Array[] = [];
-    for (const cid of cids) {
-      const b = await rebuild.get(cid);
-      if (!b) { this.emit({ kind: 'unreplaceable', index: shard.index, detail: `fewer than ${set.layout.k} shards reachable for ${cid}` }); return; }
-      blocks.push(b);
+    const rebuilt = await rebuildShardBlocks(cids, (cid) => rebuild.get(cid), async (cid, b) => {
       if (!setKey && !(await this.opts.network.has(cid))) await this.opts.network.put(cid, b);
+    });
+    if ('missing' in rebuilt) {
+      const cid = rebuilt.missing;
+      this.emit({ kind: 'unreplaceable', index: shard.index, detail: `fewer than ${set.layout.k} shards reachable for ${cid}` });
+      return;
     }
+    const blocks = rebuilt.blocks;
     this.emit({ kind: 'rebuilt', index: shard.index, detail: `${blocks.length} block(s)` });
     // Unlinkable: zeros after the shard (whitened or plain) pad its tree to a segment bucket, so the deal's size names
     // a bucket, not this file. Providers append the same zeros (offer `pad`).
