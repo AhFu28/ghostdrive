@@ -436,6 +436,22 @@ export class ShardKeeper {
   /** Unlinkable sets: a lost shard's replacement is due at this time (the repair spread). */
   private readonly repairDue = new Map<ShardDeal, number>();
 
+  private headCache: { at: number; head: Promise<{ number: bigint; timestamp: bigint }> } | null = null;
+
+  /**
+   * The chain head, read once per pass instead of once per active deal: keep() and
+   * keepExtraDeals() each fetched getBlock/getBlockNumber for every deal in the sequential
+   * tick, although the head is identical for all of them and the latest block carries number
+   * and timestamp together. Single-flight, reused for 15s after it lands, failures not cached.
+   */
+  private chainHead(): Promise<{ number: bigint; timestamp: bigint }> {
+    if (this.headCache && Date.now() - this.headCache.at < 15_000) return this.headCache.head;
+    const head = this.opts.publicClient.getBlock({ blockTag: 'latest' }).then((b) => ({ number: b.number, timestamp: b.timestamp }));
+    this.headCache = { at: Number.POSITIVE_INFINITY, head };
+    head.then(() => { if (this.headCache?.head === head) this.headCache.at = Date.now(); }, () => { if (this.headCache?.head === head) this.headCache = null; });
+    return head;
+  }
+
   constructor(private readonly opts: ShardKeeperOptions) { this.loadMemory(); }
 
   /**
@@ -690,7 +706,8 @@ export class ShardKeeper {
       if (!e.vault && !this.ownDeal(owner, e.wallet)) { this.extraDeals.splice(this.extraDeals.indexOf(e), 1); this.saveMemory(); continue; }
       if (status === STATUS.Active && settled < epochs) {
         const [byTime, , closesAt] = await publicClient.readContract({ address: escrow, abi: ESCROW_ABI, functionName: 'windowOf', args: [dealId, settled] });
-        const now = byTime ? (await publicClient.getBlock({ blockTag: 'latest' })).timestamp : await publicClient.getBlockNumber();
+        const head = await this.chainHead();
+      const now = byTime ? head.timestamp : head.number;
         if (now > closesAt) await this.send(w, () => w.writeContract({ address: escrow, abi: ESCROW_ABI, functionName: 'settle', args: [dealId, 16n], chain: w.chain }));
         continue;
       }
@@ -801,7 +818,8 @@ export class ShardKeeper {
     let [, , , , , epochs, epochBlocks, startBlock, , , settled, , , status] = d;
     if (status === STATUS.Active && settled < epochs) {
       const [byTime, , closesAt] = await publicClient.readContract({ address: escrow, abi: ESCROW_ABI, functionName: 'windowOf', args: [dealId, settled] });
-      const now = byTime ? (await publicClient.getBlock({ blockTag: 'latest' })).timestamp : await publicClient.getBlockNumber();
+      const head = await this.chainHead();
+      const now = byTime ? head.timestamp : head.number;
       if (now > closesAt) {
         await this.send(walletClient, () => walletClient.writeContract({ address: escrow, abi: ESCROW_ABI, functionName: 'settle', args: [dealId, 16n], chain: walletClient.chain }));
         this.stats.settled += 1;
