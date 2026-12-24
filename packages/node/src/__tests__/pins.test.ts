@@ -195,6 +195,30 @@ describe('pins', () => {
     expect(t.pricePerGiBEpoch * 6n - fresh.pricePerGiBEpoch < 6n).toBe(true);
   }, 30_000);
 
+  it('a repair budget reopened after exit is adopted whole, and an older disk record does not overwrite the live ticket', async () => {
+    const { dir, store, cap } = await setup();
+    await createPin(dir, store, { cap, tier: 'cold', months: 3, name: 'reopened.pdf' });
+    const live = (await readOwnerConfig(dir))!.sets;
+    const budgetId = '0x' + 'ab'.repeat(32);
+    live[0]!.repair = { budgetId, amount: '100', expiresAt: 1, exited: true, body: { issuedAt: 1000 }, ticket: { old: true }, sentTo: ['0x1111111111111111111111111111111111111111'] } as never;
+    const disk = (await readOwnerConfig(dir))!;
+    disk.sets[0]!.repair = { budgetId, amount: '200', expiresAt: 2, body: { issuedAt: 2000 } } as never;
+    await writeOwnerConfig(dir, disk);
+    adoptNewSets(live, (await readOwnerConfig(dir))!.sets);
+    expect(live[0]!.repair).toMatchObject({ budgetId, amount: '200', expiresAt: 2 });
+    expect(live[0]!.repair!.exited).toBeUndefined();
+    expect(live[0]!.repair!.ticket).toBeUndefined();
+    expect(live[0]!.repair!.body!.issuedAt).toBe(2000);
+    live[0]!.repair!.ticket = { fresh: true } as never;
+    const older = (await readOwnerConfig(dir))!;
+    older.sets[0]!.repair = { budgetId, amount: '50', expiresAt: 1, exited: true, body: { issuedAt: 500 } } as never;
+    await writeOwnerConfig(dir, older);
+    adoptNewSets(live, (await readOwnerConfig(dir))!.sets);
+    expect(live[0]!.repair!.amount).toBe('200');
+    expect(live[0]!.repair!.ticket).toEqual({ fresh: true });
+    expect(live[0]!.repair!.exited).toBe(true); // control: a disk exit still flows in
+  }, 30_000);
+
   it('a node that is not set up to pay says so', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'gd-pins-none-'));
     dirs.push(dir);
