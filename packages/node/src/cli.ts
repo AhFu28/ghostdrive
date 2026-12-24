@@ -1240,7 +1240,9 @@ async function maybeStartKeeper(repo: Repo, node: GhostNode): Promise<import('./
   let keeper: import('./replacement.js').ShardKeeper | null = null;
   const prober = await startProber(repo, node, () => sets, (setId, index) => {
     const set = sets.find((x) => x.id === setId);
-    if (set && keeper?.retire(set, index)) print(`keeper: moving shard ${index} of ${set.name} (reads keep failing)`);
+    if (!set || !keeper?.retire(set, index)) return false;
+    print(`keeper: moving shard ${index} of ${set.name} (reads keep failing)`);
+    return true;
   });
   const key = process.env.GHOSTDRIVE_OWNER_KEY;
   if (!key) { if (cfg.sets.length) print('keeper: files stored but GHOSTDRIVE_OWNER_KEY is not set; not keeping deals'); return prober; }
@@ -1347,7 +1349,7 @@ async function maybeStartKeeper(repo: Repo, node: GhostNode): Promise<import('./
 async function startProber(
   repo: Repo, node: GhostNode,
   sets: () => readonly import('./owner.js').StoredSet[],
-  onRepair: (setId: string, index: number) => void,
+  onRepair: (setId: string, index: number) => boolean | void,
 ): Promise<import('./retrievalProber.js').RetrievalProber | null> {
   if (process.env.GHOSTDRIVE_PROBES === 'off') return null;
   const { RetrievalProber } = await import('./retrievalProber.js');
