@@ -317,10 +317,11 @@ export class ProviderService {
         address: escrow, abi: STORAGE_ESCROW_ABI, functionName: 'submitProof', chain: walletClient.chain,
         args: [deal.dealId, e, bytesToHex(drandSig), proofs.map((p) => hex(p.segment)), proofs.map((p) => p.path.map(hex))],
       });
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      return publicClient.waitForTransactionReceipt({ hash });
+    });
       if (receipt.status !== 'success') throw new Error(`submitProof for epoch ${e} reverted`);
       this.stats.proofsSubmitted += 1;
-      this.emit({ kind: 'proved', dealId: deal.dealId, epoch: e, detail: hash });
+      this.emit({ kind: 'proved', dealId: deal.dealId, epoch: e, detail: receipt.transactionHash });
       proved = true;
     }
     // The escrow pays by pull (a token cannot block a proof): collect what this epoch earned.
