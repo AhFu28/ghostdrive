@@ -97,6 +97,8 @@ export interface StorageBrokerOptions {
   /** A segment is sent to Filecoin once this many bytes wait, or when the oldest has waited flushAfterMs. */
   readonly segmentBytes: number;
   readonly flushAfterMs: number;
+  /** Start the next Filecoin copy if a cold read produced no verified block within this long (default 2000). */
+  readonly coldHedgeMs?: number;
   /** Bytes all Ghost IDs together may keep (default 100 GB): past it new puts wait. */
   readonly poolBytes?: number;
   /** Puts from one network a minute (default 120), counted before the request is read. */
@@ -296,18 +298,50 @@ export class StorageBroker {
     if (hot) return hot;
     const at = this.index.get(cid);
     if (!at) return undefined;
-    for (const copy of at.segment.copies) {
-      try {
-        const bytes = await this.o.cold.read(copy.url, at.offset, at.offset + at.length - 1);
-        if (bytes.length === at.length && (await verifyBlock(bytes, cid))) {
-          if (this.ledger.hotWanted(cid)) await this.hot.put(cid, bytes);
-          return bytes;
-        }
-      } catch (err) {
-        this.o.log?.(`storage: Filecoin read from provider ${copy.providerId} failed: ${short(err)}`);
-      }
-    }
-    return undefined;
+    // Hedge across copies, don't race them: the first copy starts at once and the next only if
+    // no verified block arrived within coldHedgeMs (or a copy failed fast), so a hanging
+    // provider costs the hedge window instead of its whole 30 s read timeout on this public
+    // request, while the healthy case stays exactly one read. Copy order is commit order, so
+    // serially one stuck provider charged 30 s to every cold read of the segment, repeatedly.
+    // ColdStore.read has no AbortSignal: a losing read finishes in the background, ignored.
+    const copies = at.segment.copies;
+    const hedgeMs = this.o.coldHedgeMs ?? 2_000;
+    return new Promise<Uint8Array | undefined>((resolve) => {
+      let next = 0;
+      let pending = 0;
+      let settled = false;
+      let claimed = false;
+      const finish = (bytes: Uint8Array | undefined): void => {
+        if (!settled) { settled = true; resolve(bytes); }
+      };
+      const launch = (): void => {
+        if (settled || next >= copies.length) return;
+        const copy = copies[next++]!;
+        pending += 1;
+        const hedge = setTimeout(launch, hedgeMs);
+        void (async () => {
+          try {
+            const bytes = await this.o.cold.read(copy.url, at.offset, at.offset + at.length - 1);
+            if (bytes.length === at.length && (await verifyBlock(bytes, cid)) && !claimed) {
+              claimed = true;
+              if (this.ledger.hotWanted(cid)) await this.hot.put(cid, bytes).catch(() => undefined);
+              finish(bytes);
+              return;
+            }
+          } catch (err) {
+            this.o.log?.(`storage: Filecoin read from provider ${copy.providerId} failed: ${short(err)}`);
+          } finally {
+            clearTimeout(hedge);
+          }
+          pending -= 1;
+          if (settled) return;
+          if (next < copies.length) launch();
+          else if (pending === 0) finish(undefined);
+        })();
+      };
+      if (copies.length === 0) finish(undefined);
+      else launch();
+    });
   }
 
   private newOwnerAllowed(address: string): boolean {
