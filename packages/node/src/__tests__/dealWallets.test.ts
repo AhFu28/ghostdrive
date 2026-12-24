@@ -245,4 +245,30 @@ describe('deal wallets', () => {
     advance(600_000);
     expect(await p.take('file-1', 1n)).not.toBeNull();
   });
+
+  it('fund the wallets behind one whose top-up fails, and retry it next tick', async () => {
+    const chain = fakeChain(6);
+    const state: DealWalletState = { next: 0, wallets: [] };
+    const events: string[] = [];
+    const { p, advance } = pool(chain, state, { poolSize: 2, onEvent: (m: string) => events.push(m) });
+    await p.tick();
+    advance(1000);
+    const [w0, w1] = state.wallets;
+    const send = chain.main.sendTransaction;
+    let fail = true;
+    chain.main.sendTransaction = async (q) => {
+      if (fail && q.to.toLowerCase() === w0!.address.toLowerCase()) throw new Error('receipt timeout');
+      return send(q);
+    };
+    // On main this tick rejects at w0 and w1 behind it is never funded;
+    // every later tick repeats in the same order and stalls the same way.
+    await p.tick();
+    expect(w1!.fundAt).toBeNull();
+    expect(BigInt(w1!.funded)).toBeGreaterThan(0n);
+    expect(w0!.fundAt).not.toBeNull();
+    expect(events.some((m) => m.includes('top-up failed'))).toBe(true);
+    fail = false;
+    await p.tick();
+    expect(w0!.fundAt).toBeNull();
+  });
 });
