@@ -196,7 +196,25 @@ export async function openRepair(o: OpenRepairOptions): Promise<SetRepair> {
  * Daemon side, each pass: signs a repair's ticket once, and hands it to every delegate provider that has not taken it
  * yet. Returns true when the repair changed (persist it).
  */
+// One ticket pass per record at a time. The daemon tick that calls deliverTicket/refreshTicket
+// has no overlap guard, and one offline delegate holds a pass for its 30s send timeout, so the
+// next tick would otherwise run a second pass over the same record: its closing sentTo write
+// can delete a delegate the other pass reached, or resurrect the old sent list over a ticket
+// refreshTicket just replaced, marking a delegate sent for a ticket it never received. A
+// colliding pass returns false, the existing unchanged result, and the next tick retries.
+const ticketPasses = new WeakSet<SetRepair>();
+async function ticketPass(r: SetRepair, pass: () => Promise<boolean>): Promise<boolean> {
+  if (ticketPasses.has(r)) return false;
+  ticketPasses.add(r);
+  try { return await pass(); } finally { ticketPasses.delete(r); }
+}
 export async function deliverTicket(
+  r: SetRepair, identity: Signer, send: (endpoint: string, t: SignedRepairTicket) => Promise<{ accepted: boolean }>,
+  replicaKey?: Uint8Array | null,
+): Promise<boolean> {
+  return ticketPass(r, () => deliverTicketPass(r, identity, send, replicaKey));
+}
+async function deliverTicketPass(
   r: SetRepair, identity: Signer, send: (endpoint: string, t: SignedRepairTicket) => Promise<{ accepted: boolean }>,
   replicaKey?: Uint8Array | null,
 ): Promise<boolean> {
@@ -225,6 +243,9 @@ export async function deliverTicket(
  * hands out the new ticket on its next pass (a delegate keeps the newest by issuedAt). False when nothing changed.
  */
 export async function refreshTicket(r: SetRepair, publicClient: PublicClient, escrow: Address, set: ShardSet): Promise<boolean> {
+  return ticketPass(r, () => refreshTicketPass(r, publicClient, escrow, set));
+}
+async function refreshTicketPass(r: SetRepair, publicClient: PublicClient, escrow: Address, set: ShardSet): Promise<boolean> {
   if (r.exited || !r.ticket) return false;
   const now = new Map(set.deals.map((d) => [d.index, d.dealId === null ? null : String(d.dealId)]));
   if (r.body.shards.every((s) => now.get(s.index) === s.dealId)) return false;
