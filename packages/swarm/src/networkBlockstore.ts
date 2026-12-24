@@ -538,5 +538,11 @@ export function rendezvousOrder(cid: string, peers: readonly PeerId[]): PeerId[]
     for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
     return h;
   };
-  return [...peers].sort((a, b) => score(b) - score(a));
+  // Score each peer once, not inside the comparator: sorting P peers compares O(P log P) times,
+  // and each comparison rehashed the ~110-char `cid|peerId` key twice. Order is identical,
+  // including ties (Array.prototype.sort is stable).
+  return peers
+    .map((p) => ({ p, score: score(p) }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ p }) => p);
 }
