@@ -30,6 +30,7 @@ import { loadProductEntry } from './entryLoader.js';
 import { apiOptionsFor, applyCliPoints, cliPoint, memoryExtraSourcesOf, memoryGroupsOf, runDaemonHooks, type CliContext, type DaemonStop } from './extensions.js';
 import type { ErasureLayout } from '@ghostdrive/protocol';
 import { AiUpstream } from './ai.js';
+import { connectorControlFor } from './connectorControl.js';
 
 const program = new Command();
 program.name('ghostdrive').description('Ghostdrive node — encrypted, peer-to-peer, IPFS-compatible storage · ghostdrive.com · DRIVE 369 DAO').version('0.1.0')
@@ -323,21 +324,15 @@ program.command('daemon').description('run the node')
     }
     const ai = new AiUpstream(repo.config.ai);
     let tunnels = [...repo.config.meshTunnels];
-    let connectorOn = repo.config.connector;
-    let connectorEpoch = repo.config.connectorEpoch;
-    const server = createApiServer(node, repo.apiToken, {
-      ai, corsOrigins: repo.config.corsOrigins, ...apiOptionsFor(repo),
-      connectorControl: {
-        get: () => ({ on: connectorOn, epoch: connectorEpoch }),
-        set: async (patch) => {
-          if (patch.on !== undefined) connectorOn = patch.on === true;
-          if (patch.rotate) connectorEpoch += 1;
-          await setConfig(repo.path, { connector: connectorOn, connectorEpoch });
-          print(`connector: ${connectorOn ? 'on' : 'off'}${patch.rotate ? ' (new link; old links revoked)' : ''}`);
-          return { on: connectorOn, epoch: connectorEpoch };
-        },
-      },
-      uploadsDir: join(repo.path, 'uploads'), repoPath: repo.path,
+    const connectorControl = connectorControlFor(
+  { on: repo.config.connector, epoch: repo.config.connectorEpoch },
+  async (next) => { await setConfig(repo.path, { connector: next.on, connectorEpoch: next.epoch }); },
+  (next, patch) => print('connector: ' + (next.on ? 'on' : 'off') + (patch.rotate ? ' (new link; old links revoked)' : '')),
+);
+const server = createApiServer(node, repo.apiToken, {
+  ai, corsOrigins: repo.config.corsOrigins, ...apiOptionsFor(repo),
+  connectorControl,
+  uploadsDir: join(repo.path, 'uploads'), repoPath: repo.path,
       ...(prober ? { probes: () => prober.scores() } : {}),
       meshTunnels: {
         list: () => tunnels,
