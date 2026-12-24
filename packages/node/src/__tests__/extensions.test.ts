@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Command } from 'commander';
 import {
   applyCliPoints, cliPoint, registerCli, registerDaemonHook, registerKeyPolicy, registerMemorySources, registerMcpProvider, runDaemonHooks,
-  keyPolicyFor, memoryExtraSourcesOf, memoryGroupsOf, mcpOptionsFor, type CliContext,
+  keyPolicyFor, memoryExtraSourcesOf, memoryGroupsOf, mcpOptionsFor, runDaemonStops, shutdownOnce, type CliContext,
 } from '../extensions.js';
 import type { GhostNode } from '../host.js';
 import type { Repo } from '../repo.js';
@@ -65,3 +65,35 @@ describe('extensions: providers', () => {
     expect(keyPolicyFor('plain')).toBeUndefined();
   });
 });
+
+describe('extensions: daemon shutdown', () => {
+  it('runs every stop in order, isolating and logging one that throws', async () => {
+    const seen: string[] = [];
+    const logged: string[] = [];
+    await runDaemonStops([
+      { name: 'pulse', stop: () => { seen.push('pulse'); } },
+      { name: 'broker', stop: async () => { seen.push('broker'); throw new Error('ledger stuck'); } },
+      { name: 'node', stop: () => { seen.push('node'); } },
+    ], (message) => { logged.push(message); });
+    expect(seen).toEqual(['pulse', 'broker', 'node']);
+    expect(logged).toEqual(['daemon shutdown: broker failed to stop: ledger stuck']);
+  });
+
+  it('starts the shutdown once; a later call force-exits with 130 instead of racing it', async () => {
+    let runs = 0;
+    const exits: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const shutdown = shutdownOnce(async () => { runs += 1; await gate; }, (code) => { exits.push(code); });
+    shutdown();
+    shutdown(); // second signal while the first shutdown is still flushing
+    expect(runs).toBe(1);
+    expect(exits).toEqual([130]);
+    release();
+    await gate;
+    shutdown(); // and after it finished, still no second run
+    expect(runs).toBe(1);
+    expect(exits).toEqual([130, 130]);
+  });
+});
+
