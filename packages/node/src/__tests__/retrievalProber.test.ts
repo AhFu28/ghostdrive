@@ -144,6 +144,56 @@ describe('retrieval prober', () => {
     // the proposed hot rating waits for the minimum age; nothing here changes the hot list
     expect(ratings[0]!.qualifies).toBe(false);
   });
+
+  it('collects eight report keys at a time and does not overlap a slow round', async () => {
+    const provider = await node();
+    const { target } = await pinnedOn(provider);
+    const board = new Map<string, Uint8Array[]>();
+    let gated = false;
+    let started = 0;
+    let inFlight = 0;
+    let peak = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const rendezvous = {
+      publish: async (key: string, value: Uint8Array) => { board.set(key, [...(board.get(key) ?? []), value]); },
+      collect: async (key: string) => {
+        if (gated) {
+          started += 1;
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          await gate;
+          inFlight -= 1;
+        }
+        return [...(board.get(key) ?? [])];
+      },
+    };
+    const owners: RetrievalProber[] = [];
+    for (let i = 0; i < 3; i++) {
+      const owner = await node();
+      owners.push(new RetrievalProber({
+        libp2p: owner.libp2p, identity: Identity.fromSeed(new Uint8Array(32).fill(i + 1)), repoPath: await dir(),
+        targets: () => [target], rand: seeded(20 + i), rendezvous,
+        fetchManyFrom: (peer, cids, ms) => owner.exchange.fetchManyFrom(peer, cids, ms),
+      }));
+    }
+    for (const o of owners) { await o.probeOnce(); await o.publish(); }
+    gated = true;
+    const first = owners[0]!.collect();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started).toBe(8);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+    // A second round while the first is crawling resolves without rereading any key.
+    expect(await owners[0]!.collect()).toBe(0);
+    expect(started).toBe(8);
+    release();
+    expect(await first).toBe(3);
+    expect(started).toBe(32);
+    const scores = owners[0]!.scores();
+    expect(scores[0]!.owners).toBe(3);
+    expect(scores[0]!.availability).toBe(1);
+  });
 });
 
 describe('shard keeper retire', () => {
