@@ -169,17 +169,42 @@ export async function openRepair(o: OpenRepairOptions): Promise<SetRepair> {
   const { epochs, epochBlocks, pricePerGiBEpoch, token } = set.terms;
   const priceOf = (s: RepairShard) => pricePerGiBEpoch * BigInt(Math.max(1, Math.ceil((s.segmentCount * 1024) / GiB)));
   const maxPricePerEpoch = shards.reduce((m, s) => (priceOf(s) > m ? priceOf(s) : m), 0n);
-  const amount = o.amount ?? shards.reduce((n, s) => n + priceOf(s) * epochs, 0n);
-  const expiresAt = o.expiresAt ?? Math.floor(Date.now() / 1000) + Number(epochs * epochBlocks) + 7 * 86_400;
-  const delegates = [...new Set([...shards.flatMap((s) => (s.provider ? [s.provider] : [])), ...(o.extraDelegates ?? []).map(lower)])].slice(0, 16);
+  let amount = o.amount ?? shards.reduce((n, s) => n + priceOf(s) * epochs, 0n);
+  let expiresAt = o.expiresAt ?? Math.floor(Date.now() / 1000) + Number(epochs * epochBlocks) + 7 * 86_400;
+  let delegates = [...new Set([...shards.flatMap((s) => (s.provider ? [s.provider] : [])), ...(o.extraDelegates ?? []).map(lower)])].slice(0, 16);
   if (delegates.length === 0) throw new Error('no delegates: the pin has no providers yet and none were named');
   const sid = vaultSetId(o.setId);
-  await o.send(() => walletClient.writeContract({ address: token, abi: ERC20_ABI, functionName: 'approve', args: [o.vault, amount], chain: walletClient.chain }));
-  await o.send(() => walletClient.writeContract({
-    address: o.vault, abi: VAULT_ABI, functionName: 'open', chain: walletClient.chain,
-    args: [sid, token, amount, hex(rootsHash), BigInt(expiresAt), epochs, maxPricePerEpoch, delegates as Address[], Boolean(set.uniqueReplicas)],
-  }));
   const budgetId = await publicClient.readContract({ address: o.vault, abi: VAULT_ABI, functionName: 'budgetId', args: [walletClient.account.address, sid] });
+  // A crash after open() mined but before the CLI recorded the repair leaves a funded budget
+  // nobody knows about: opening again would revert BudgetExists forever, after burning approve
+  // gas. Adopt the budget that is already there when it is this repair's; refuse clearly when
+  // it is not, before any transaction.
+  const existing = await publicClient.readContract({ address: o.vault, abi: VAULT_ABI, functionName: 'budgets', args: [budgetId] }) as readonly unknown[];
+  let adopted = false;
+  if (lower(String(existing[0])) !== '0x0000000000000000000000000000000000000000') {
+    const matches = lower(String(existing[0])) === lower(walletClient.account.address)
+      && lower(String(existing[1])) === lower(token)
+      && strip(String(existing[2])) === strip(rootsHash)
+      && existing[7] !== true
+      && BigInt(existing[3] as number) > BigInt(Math.floor(Date.now() / 1000));
+    if (!matches) throw new Error('a repair budget already exists for this file but does not match this repair (different token or roots, exited, or expired); not opening another, which would revert BudgetExists');
+    const allowed: string[] = [];
+    for (const d of delegates) {
+      if (await publicClient.readContract({ address: o.vault, abi: VAULT_ABI, functionName: 'isDelegate', args: [budgetId, d as Address] })) allowed.push(d);
+    }
+    if (allowed.length === 0) throw new Error('a repair budget already exists for this file but none of its delegates is a delegate of that budget; not opening another, which would revert BudgetExists');
+    delegates = allowed;
+    amount = BigInt(existing[6] as number);
+    expiresAt = Number(existing[3]);
+    adopted = true;
+  }
+  if (!adopted) {
+    await o.send(() => walletClient.writeContract({ address: token, abi: ERC20_ABI, functionName: 'approve', args: [o.vault, amount] }));
+    await o.send(() => walletClient.writeContract({
+      address: o.vault, abi: VAULT_ABI, functionName: 'open', chain: walletClient.chain,
+      args: [sid, token, amount, hex(rootsHash), BigInt(expiresAt), epochs, maxPricePerEpoch, delegates as Address[], Boolean(set.uniqueReplicas)],
+    }));
+  }
   const body: RepairTicketBody = {
     v: 1, chainId: o.chainId, escrow: lower(o.escrow), registry: lower(o.registry), vault: lower(o.vault), budgetId: strip(budgetId),
     owner: lower(walletClient.account.address), setId: o.setId, name: o.name, layout: set.layout, shards,
