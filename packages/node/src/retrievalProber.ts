@@ -73,7 +73,7 @@ export interface ProberOptions {
   readonly targets: () => readonly ProbeTarget[];
   readonly conditions?: () => ProbeConditions;
   /** A shard that keeps failing: the keeper moves it to another provider. */
-  readonly onRepair?: (setId: string, index: number, provider: string) => void;
+  readonly onRepair?: (setId: string, index: number, provider: string) => boolean | void;
   /** File and read rendezvous entries (RendezvousClient); absent: reports stay local. */
   readonly rendezvous?: {
     publish(key: string, blob: Uint8Array): Promise<number>;
@@ -173,11 +173,16 @@ export class RetrievalProber {
     for (const d of Object.keys(s.tallies)) if (Number(d) < probeDay(outcome.at) - SCORE_WINDOW_DAYS) delete s.tallies[d];
     await this.save();
     if (shouldRepair(entry.history)) {
-      this.stats.repairs += 1;
-      entry.history = [];
-      await this.save();
-      this.o.log?.(`probe: shard ${key} keeps failing at ${target.provider}; moving it`);
-      this.o.onRepair?.(target.setId, target.index, target.provider);
+      // Only clear the evidence once somebody accepted the signal: the prober can run keeperless
+      // (no owner key) or retire() can refuse (paused set, shard not installed), and deleting the
+      // history first would make a dead provider recollect 3 failures over 2h from zero.
+      const accepted = this.o.onRepair?.(target.setId, target.index, target.provider) !== false;
+      if (accepted) {
+        this.stats.repairs += 1;
+        entry.history = [];
+        await this.save();
+        this.o.log?.(`probe: shard ${key} keeps failing at ${target.provider}; moving it`);
+      }
     }
   }
 
