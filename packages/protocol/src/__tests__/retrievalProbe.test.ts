@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HOT_MIN_AGE_DAYS, PROBE_DAILY_COUNT, PROBE_MAX_GAP_MS, PROBE_MAX_RUN, PROBE_MIN_GAP_MS, REPAIR_SPAN_MS, ProbeBudget,
-  hotRating, latencyBucket, nextProbeGap, planProbe, probeDay, probeReportKey, probeShardOf, providerScores, shardBlocks,
+  hotRating, latencyBucket, newerProbeReport, nextProbeGap, planProbe, probeDay, probeReportKey, probeShardOf, providerScores, shardBlocks,
   shouldRepair, signProbeReport, trimmedMedian, verifyProbeReport, epochSigner, Identity, type ErasureLayout, type ProbeTarget,
   type SignedProbeReport,
 } from '../index.js';
@@ -180,6 +180,32 @@ describe('scores', () => {
     const p = wallet(6);
     const [s] = providerScores([rep('a', day, p, 0, 5), rep('a', day, p, 5, 0), rep('b', day, p, 5, 0), rep('c', day, p, 5, 0)]);
     expect(s!.availability).toBe(1);
+  });
+
+  it('a stale report collected after a newer one does not replace it, in either order', () => {
+    const p = wallet(6);
+    const newer = rep('a', day, p, 1, 3);
+    const stale = rep('a', day, p, 1, 0);
+    expect(providerScores([newer, stale], 1)[0]!.availability).toBe(0.25);
+    expect(providerScores([stale, newer], 1)[0]!.availability).toBe(0.25);
+  });
+
+  it('the report counting more probes is the newer one, whatever its signature', () => {
+    const p = wallet(6);
+    const newer = { ...rep('a', day, p, 1, 3), sig: 'aaa' };
+    const stale = { ...rep('a', day, p, 1, 0), sig: 'zzz' };
+    expect(newerProbeReport(newer, stale)).toBe(newer);
+    expect(newerProbeReport(stale, newer)).toBe(newer);
+  });
+
+  it('equal probe totals break by signature, so collection order cannot change the score', () => {
+    const p = wallet(6);
+    const first = { ...rep('a', day, p, 1, 1), sig: 'aaa' };
+    const second = { ...rep('a', day, p, 0, 2), sig: 'bbb' };
+    expect(newerProbeReport(first, second)).toBe(second);
+    expect(newerProbeReport(second, first)).toBe(second);
+    expect(providerScores([first, second], 1)[0]!.availability).toBe(0);
+    expect(providerScores([second, first], 1)[0]!.availability).toBe(0);
   });
 
   it('a lone reporter on a quiet day cannot move a provider scored on busier days', () => {
