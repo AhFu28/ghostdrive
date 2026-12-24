@@ -260,7 +260,21 @@ export interface HeldTicket {
 const ticketsFile = (repoPath: string): string => join(repoPath, 'repair-tickets.json');
 
 export async function readTickets(repoPath: string): Promise<HeldTicket[]> {
-  try { return JSON.parse(await readFile(ticketsFile(repoPath), 'utf8')) as HeldTicket[]; } catch { return []; }
+  // Only a missing file means no tickets. An existing file that cannot be read or parsed is
+  // refused, never read as empty: the next write (acceptTicket, exited) would otherwise
+  // overwrite it with only the new record, deleting every ticket this delegate holds while
+  // the owner, seeing sentTo, never resends them.
+  let raw: string;
+  try { raw = await readFile(ticketsFile(repoPath), 'utf8'); } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new Error(`repair-tickets.json at ${ticketsFile(repoPath)} is unreadable (${err instanceof Error ? err.message : String(err)}); refusing to treat it as no tickets or overwrite it`);
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch {
+    throw new Error(`repair-tickets.json at ${ticketsFile(repoPath)} is damaged (not valid JSON); refusing to treat it as no tickets or overwrite it`);
+  }
+  if (!Array.isArray(parsed)) throw new Error(`repair-tickets.json at ${ticketsFile(repoPath)} is damaged (not a list of tickets); refusing to treat it as no tickets or overwrite it`);
+  return parsed as HeldTicket[];
 }
 
 /**
@@ -474,7 +488,13 @@ export class RepairWatcher {
   /** Starts keepers for tickets not yet kept; stops and forgets the ones whose budget the owner exited. */
   async refresh(): Promise<void> {
     const me = lower(this.o.walletClient.account.address);
-    const held = await readTickets(this.o.repoPath);
+    let held: HeldTicket[];
+    try { held = await readTickets(this.o.repoPath); } catch (err) {
+      // Damaged tickets file: say so and keep the running keepers; do not read it as empty
+      // (which would stop every keeper) and do not touch the file.
+      this.o.log?.(`repair: ${err instanceof Error ? err.message : String(err)}; keeping the running keepers`);
+      return;
+    }
     for (const h of held) {
       try {
         if (await this.exited(h)) continue;
