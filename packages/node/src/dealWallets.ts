@@ -169,9 +169,26 @@ export class DealWalletPool {
       const chain = this.o.main.chain;
       // the main wallet also pays the keeper's own sends: one at a time per account (accountQueue.ts)
       const main = this.o.main.account.address;
-      await serialized(main, () => this.send(() => this.o.main.sendTransaction({ to: w.address, value: this.o.ethTopUp ?? ETH_TOPUP_WEI, chain, account: this.o.main.account })));
-      for (const a of amounts) await serialized(main, () => this.send(() => this.o.main.writeContract({ address: this.o.token, abi: ERC20, functionName: 'transfer', args: [w.address, a], chain })));
-      w.funded = String(BigInt(w.funded) + amounts.reduce((n, a) => n + a, 0n));
+      // Resume from the wallet's balances, not from scratch: a top-up that failed part-way is retried
+      // on the next tick, and re-sending what already landed would pile fixed-denomination ETH and
+      // token into the wallet every minute until the failing send passes. Each send is skipped when
+      // the balance already shows its result — ETH at the top-up amount, token at the cumulative
+      // target funded + denominations so far. A stale RPC balance can still repeat one send, and a
+      // refund landing in the wallet can substitute for a denomination; both are bounded by the
+      // fixed amounts and the record below still matches the balance target.
+      const ethTopUp = this.o.ethTopUp ?? ETH_TOPUP_WEI;
+      if ((await this.o.publicClient.getBalance({ address: w.address })) < ethTopUp) {
+        await serialized(main, () => this.send(() => this.o.main.sendTransaction({ to: w.address, value: ethTopUp, chain })));
+      }
+      let target = BigInt(w.funded);
+      for (const a of amounts) {
+        target += a;
+        const balance = await this.o.publicClient.readContract({ address: this.o.token, abi: ERC20, functionName: 'balanceOf', args: [w.address] });
+        if (balance < target) {
+          await serialized(main, () => this.send(() => this.o.main.writeContract({ address: this.o.token, abi: ERC20, functionName: 'transfer', args: [w.address, a], chain })));
+        }
+      }
+      w.funded = String(target);
       w.fundAt = null;
       w.readyAt = this.now() + delayIn(this.o.firstDealDelay ?? FIRST_DEAL_DELAY, this.o.rand ?? Math.random);
       await this.o.save(this.o.state);
