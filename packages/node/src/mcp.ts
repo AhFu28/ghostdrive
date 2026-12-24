@@ -269,7 +269,7 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
   }, ({ remove }) => guard(async () => {
     if (opts.remote) return fail('the inbox is not read through a connector link: opened mail would cross it in clear. Read it in a local client.');
     if (!opts.keys) return fail('this MCP server has no vault keys (run it with `ghostdrive mcp` on the node)');
-    for (const id of remove ?? []) await api.call('DELETE', `/v1/inbox/${encodeURIComponent(id)}`).catch(() => undefined);
+    await removeInboxMessages(api, remove ?? []);
     const [identity, mailbox] = await Promise.all([opts.keys.identity(), opts.keys.mailbox()]);
     const items = await api.json<{ id: string; envelope: Envelope; receivedAt?: number }[]>('GET', '/v1/inbox');
     const out = [];
@@ -285,4 +285,23 @@ export function createMcpServer(api: NodeApi, opts: McpOptions = {}): McpServer 
   }));
 
   return server;
+}
+
+
+/** Delete handled inbox messages eight at a time instead of one by one: `remove` may carry 100
+ * ids, each DELETE to the local daemon is independent, and a cleanup of 100 held the tool for 100
+ * sequential round trips before the inbox was even read. Semantics are exactly the old loop's:
+ * every id is attempted (duplicates per occurrence), a failure is swallowed per id with no
+ * per-id result — the agent can relist to see what is still there — and the read/open that
+ * follows is unchanged. */
+export async function removeInboxMessages(api: Pick<NodeApi, 'call'>, ids: readonly string[]): Promise<void> {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(8, ids.length) }, async () => {
+    while (next < ids.length) {
+      const id = ids[next] as string;
+      next += 1;
+      await api.call('DELETE', `/v1/inbox/${encodeURIComponent(id)}`).catch(() => undefined);
+    }
+  });
+  await Promise.all(workers);
 }
