@@ -165,6 +165,7 @@ export class DealWalletPool {
     const decimals = await this.tokenDecimals();
     for (const w of this.o.state.wallets) {
       if (w.fundAt === null || w.fundAt > this.now()) continue;
+      try {
       const amounts = topUpsFor(this.o.topUp ?? 10n * 10n ** BigInt(decimals), decimals);
       const chain = this.o.main.chain;
       // the main wallet also pays the keeper's own sends: one at a time per account (accountQueue.ts)
@@ -176,6 +177,13 @@ export class DealWalletPool {
       w.readyAt = this.now() + delayIn(this.o.firstDealDelay ?? FIRST_DEAL_DELAY, this.o.rand ?? Math.random);
       await this.o.save(this.o.state);
       this.say(`deal wallet ${w.index} topped up with fixed amounts`);
+      } catch (err) {
+        // One wallet's failed top-up must not stall the wallets behind it: the tick
+        // repeats in the same order, so a persistent head-of-queue failure would
+        // otherwise leave the pool with no ready wallet. fundAt stays due, so the
+        // next tick retries this wallet (take() isolates per wallet the same way).
+        this.say('deal wallet ' + w.index + ' top-up failed, will retry next tick (' + (err instanceof Error ? err.message : String(err)) + ')');
+      }
     }
   }
 
