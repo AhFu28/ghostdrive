@@ -115,20 +115,40 @@ export class Pulse {
     const t = this.now();
     const self = this.o.libp2p.peerId.toString();
     const ids = new Set<string>();
-    for (const c of this.o.libp2p.getConnections()) ids.add(c.remotePeer.toString());
+    // Map the connections once: rescanning getConnections() with find() for every online
+    // id copies the array and re-stringifies peer ids per peer (quadratic at relay scale,
+    // on every stats request), and awaiting peerStore one peer at a time serialises the
+    // rest. First connection per id wins, exactly as find() picked it; a peer seen
+    // recently but no longer connected still counts online and is excluded from nodes.
+    const byId = new Map<string, ReturnType<Libp2p['getConnections']>[number]>();
+    for (const conn of this.o.libp2p.getConnections()) {
+      const id = conn.remotePeer.toString();
+      ids.add(id);
+      if (!byId.has(id)) byId.set(id, conn);
+    }
     for (const [id, at] of this.seen) {
-      if (t - at <= ONLINE_WINDOW_MS) ids.add(id); else this.seen.delete(id);
+      if (t - at <= ONLINE_WINDOW_MS) ids.add(id);
+      else this.seen.delete(id);
     }
     ids.delete(self);
+    const connected = [...ids].flatMap((id) => {
+      const conn = byId.get(id);
+      return conn ? [conn] : [];
+    });
     let nodes = 0;
-    for (const id of ids) {
-      const conn = this.o.libp2p.getConnections().find((c) => c.remotePeer.toString() === id);
-      if (!conn) continue;
-      try {
-        const peer = await this.o.libp2p.peerStore.get(conn.remotePeer);
-        if (peer.protocols.includes(this.o.nodeProtocol)) nodes++;
-      } catch { /* not identified yet */ }
-    }
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < connected.length) {
+        const conn = connected[next++];
+        try {
+          const peer = await this.o.libp2p.peerStore.get(conn.remotePeer);
+          if (peer.protocols.includes(this.o.nodeProtocol)) nodes += 1;
+        } catch {
+          // not a node we can tell apart; counts as online only
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(32, connected.length) }, () => worker()));
     const byMethod = Object.fromEntries(PULSE_METHODS.map((m) => [m, this.byMethod.get(m) ?? 0])) as Record<PulseMethod, number>;
     const byHour = Array.from({ length: 24 }, (_, i) => this.hours[hourOf(t - (23 - i) * 3_600_000)] ?? 0);
     return { online: ids.size, nodes, joined: { total: this.tickets.size, today: this.byDay.get(day(t)) ?? 0, byMethod }, at: t, recent: { lastJoinAt: this.last, byHour } };
