@@ -27,7 +27,7 @@ beforeEach(() => { clearTokenMetaCache(); token = chainToken(18, 'tDRIVE'); });
 
 const HOT = ['0x32e76cf56a0b42876aad04d5121740806f820220', '0xdc113bff82f04021b615a5d4503dc171f5fdc0b9', '0xe79e8668265c2a4814b0c5430bbffdde006e2c77'];
 
-async function setup(opts: { hot?: string[] } = {}) {
+async function setup(opts: { hot?: string[]; bytes?: number } = {}) {
   const node = await GhostNode.create({
     listen: ['/ip4/127.0.0.1/tcp/0'], identitySeed: new Uint8Array(randomBytes(32)), vaultRoot: new Uint8Array(randomBytes(32)),
     blocks: new MemoryBlockstore(), fetchTimeoutMs: 500,
@@ -39,7 +39,7 @@ async function setup(opts: { hot?: string[] } = {}) {
     rpcUrl: 'http://127.0.0.1:8545', escrow: `0x${'1'.repeat(40)}`, registry: `0x${'2'.repeat(40)}`, token: `0x${'3'.repeat(40)}`,
     ...(opts.hot ? { hotProviders: opts.hot } : {}), sets: [],
   });
-  const put = await node.drive.putFile(new Uint8Array(randomBytes(600_000)), { name: 'report.pdf', policy: 'random' });
+  const put = await node.drive.putFile(new Uint8Array(randomBytes(opts.bytes ?? 600_000)), { name: 'report.pdf', policy: 'random' });
   const store = { get: (c: string) => node.local.get(c), put: (c: string, b: Uint8Array) => node.local.put(c, b) };
   return { dir, store, cap: put.capString };
 }
@@ -60,6 +60,35 @@ describe('pins', () => {
     expect(cfg!.sets[0]!.terms.epochBlocks).toBe(43_200n);
     expect(cfg!.sets[0]!.allowProviders).toBeUndefined();
     expect((await createPin(dir, store, { cap, tier: 'cold', months: 12, name: 'again' })).already).toBe(true);
+  }, 30_000);
+
+  it('quotes a large file with bounded block fetches and creating the pin loads it once', async () => {
+    const { dir, store, cap } = await setup({ bytes: 9 * 1024 * 1024 });
+    let active = 0;
+    let peak = 0;
+    let gets = 0;
+    const counting = {
+      put: store.put,
+      get: async (c: string) => {
+        gets++;
+        active++;
+        peak = Math.max(peak, active);
+        try {
+          await new Promise((r) => setTimeout(r, 5));
+          return await store.get(c);
+        } finally { active--; }
+      },
+    };
+    await quoteForCap(dir, counting, { cap, tier: 'cold', months: 12 });
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(peak).toBeGreaterThan(1);
+    const quoteGets = gets;
+    expect(quoteGets).toBeGreaterThan(8);
+    gets = 0;
+    peak = 0;
+    await createPin(dir, counting, { cap, tier: 'cold', months: 12, name: 'big.pdf' });
+    expect(gets).toBe(quoteGets);
+    expect(peak).toBeLessThanOrEqual(8);
   }, 30_000);
 
   it('hot keeps three copies and only on the pinned SSD list; without three listed SSD providers it refuses', async () => {
