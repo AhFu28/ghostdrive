@@ -40,7 +40,7 @@ describe('serializeProbeSaves', () => {
 
   it('20 concurrent saves of a large state leave the last state intact, with no rejects', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ghostdrive-prober-save-'));
-    const path = join(dir, 'probes.json');
+    const path = dir; // repoPath is a directory; probesFile() joins 'probes.json' onto it
     let current = state(-1);
     // Same shape as RetrievalProber.save: the write reads the latest state when its turn comes.
     const save = serializeProbeSaves(async () => { await writeProbeState(path, current); });
