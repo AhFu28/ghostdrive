@@ -106,6 +106,41 @@ const daemonHooks: DaemonHook[] = [];
 export function registerDaemonHook(hook: DaemonHook): void { addOnce(daemonHooks, hook); }
 export function daemonHooksAt(at: DaemonPoint): readonly DaemonHook[] { return daemonHooks.filter((h) => h.at === at); }
 /** Runs the hooks of `at` in registration order; returns what they asked to be stopped, in the same order. */
+/** One named step of the daemon shutdown, run by `runDaemonStops` in list order. */
+export interface NamedDaemonStop { readonly name: string; readonly stop: DaemonStop }
+
+/**
+ * Runs every stop in order, isolating failures: one stop throwing (a product hook, the pulse, `node.stop()`) is
+ * logged by name and the rest still run, so the shutdown always reaches its exit instead of stranding the stops
+ * behind the failure in a half-dead process.
+ */
+export async function runDaemonStops(stops: readonly NamedDaemonStop[], log: (message: string) => void): Promise<void> {
+  for (const { name, stop } of stops) {
+    try {
+      await stop();
+    } catch (err) {
+      log(`daemon shutdown: ${name} failed to stop: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
+
+/**
+ * Wraps the daemon shutdown so it runs once: the first call starts it, and any later call — a second
+ * SIGINT/SIGTERM, or the `--exit-with-parent` watch firing again — force-exits with 130 instead of starting a
+ * second concurrent shutdown whose stops race the first one's (and whose exit can cut its flush short).
+ */
+export function shutdownOnce(run: () => Promise<void>, forceExit: (code: number) => void): () => void {
+  let started = false;
+  return () => {
+    if (started) {
+      forceExit(130);
+      return;
+    }
+    started = true;
+    void run();
+  };
+}
+
 export async function runDaemonHooks(at: DaemonPoint, ctx: DaemonContext): Promise<DaemonStop[]> {
   const stops: DaemonStop[] = [];
   for (const h of daemonHooksAt(at)) {
